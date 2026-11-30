@@ -91,6 +91,7 @@ export default function BuyingSheetPage() {
   const pendingReload = useRef(false);
   const hasLoaded = useRef(false);
   const [zohoLoading, setZohoLoading] = useState(false);
+  const [headerOpen, setHeaderOpen] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("buying-header-open") === "1");
   const [refreshing, setRefreshing] = useState(false);
   const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
   const inventoryRefreshInFlight = useRef(false);
@@ -1202,7 +1203,7 @@ export default function BuyingSheetPage() {
     <TooltipProvider>
       <div className={`procurement-page aleph-page-workspace aleph-buying-workspace app-no-x-scroll min-w-0 w-full max-w-full space-y-5 overflow-x-hidden ${isFullscreen ? "fixed inset-0 z-40 h-[100dvh] bg-background p-3 sm:p-5 overflow-y-auto overflow-x-hidden overscroll-contain" : ""}`} ref={printRef}>
         {loadError && <div role="alert" className="border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">Buying Sheet could not refresh: {loadError}</div>}
-        <div role="status" className="border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
+        <div role="status" className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
           {automaticRefresh?.last_success_at ? `Open supplier POs and customer invoices fully checked ${new Date(automaticRefresh.last_success_at).toLocaleString()} — already-invoiced units and units on open POs are deducted.` : liveCoverageAsOf ? `Latest saved supplier PO or invoice update: ${liveCoverageAsOf.toLocaleString()} — already-invoiced units and units on open POs are deducted; a complete automatic check has not finished yet.` : "Live supplier PO and invoice figures could not be loaded; quantities may include items already ordered or invoiced."}
           {lastRefreshedAt && <> Latest saved Zoho update: {lastRefreshedAt.toLocaleString()}.</>}
           <span className="block">Automatic checks: 07:00, 12:00 and 17:00 South African time.{automaticRefresh?.running && !automaticRefresh.error && ' Update in progress…'}{automaticRefresh?.error && ' Last automatic check failed; previous figures retained.'}</span>
@@ -1212,23 +1213,25 @@ export default function BuyingSheetPage() {
         <div className="sticky top-0 z-20 -mx-1 px-1 pb-3 bg-background/88 backdrop-blur-xl supports-[backdrop-filter]:bg-background/72">
           <div className="procurement-command-center rounded-[24px] border border-border/60 bg-card/92 shadow-xl shadow-black/[0.04] overflow-hidden mb-3">
             <div className="ribbon-bar" aria-hidden />
-            <div className="flex flex-col gap-3 p-4">
+            <div className={"flex flex-col p-2.5 "+(headerOpen?"gap-3":"gap-0")}>
             {/* Title + actions row */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/15 shadow-sm">
-                  <ShoppingCart className="h-5 w-5" />
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
+                  <ShoppingCart className="h-4 w-4" />
                 </span>
                 <div>
-                  <h1 className="font-display text-xl font-bold tracking-tight leading-tight">Buying Sheet</h1>
+                  <h1 className="font-display text-base font-bold tracking-tight leading-tight">Buying Sheet</h1>
                   <p className="text-xs text-muted-foreground">
                     {filteredRows.length} SKUs to review
                     {zohoLoading && " · loading live snapshot..."}
+                    {!loading && !zohoLoading && rows.length === 0 && " · every open customer order line is already invoiced, received or on a supplier PO"}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
-                <Button variant="outline" size="sm" disabled={inventoryRefreshing} onClick={() => void refreshInventory()} className="h-9 gap-1.5">{inventoryRefreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4" />}{inventoryRefreshing ? 'Checking Zoho…' : 'Refresh Zoho stock'}</Button>
+                <Button variant="ghost" size="sm" onClick={() => setHeaderOpen(o => { localStorage.setItem("buying-header-open", o ? "0" : "1"); return !o; })} className="h-8 gap-1" aria-expanded={headerOpen}>{headerOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}{headerOpen ? "Hide views & filters" : "Views & filters"}</Button>
+                <Button variant="outline" size="sm" disabled={inventoryRefreshing} onClick={() => void refreshInventory()} className="h-8 gap-1.5">{inventoryRefreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4" />}{inventoryRefreshing ? 'Checking Zoho…' : 'Refresh Zoho stock'}</Button>
                 <Button variant="outline" size="sm" disabled={refreshing || zohoLoading} onClick={() => void refreshSheet()} className="h-9 gap-1.5">{refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <History className="h-4 w-4" />}{refreshing ? "Refreshing…" : "Refresh"}</Button>
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="outline" size="icon" onClick={toggleFullscreen} className="h-9 w-9" aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
@@ -1265,7 +1268,7 @@ export default function BuyingSheetPage() {
             </div>
 
 
-            {/* Procurement workspaces + filters */}
+            {headerOpen && <>{/* Procurement workspaces + filters */}
             <div className="buying-mode-and-filter grid gap-3 xl:grid-cols-[minmax(420px,.9fr)_minmax(0,1.1fr)]">
               <div className="buying-mode-deck grid grid-cols-3 gap-2" role="tablist" aria-label="Buying Sheet workspace">
                 {([
@@ -1312,7 +1315,7 @@ export default function BuyingSheetPage() {
                   <Eye className="h-3.5 w-3.5" />PO Audit {poIntegrity.mismatches.length > 0 && <Badge variant="secondary" className="ml-0.5 h-5 min-w-5 px-1.5">{poIntegrity.mismatches.length}</Badge>}
                 </Button>
               </div>
-            </div>
+            </div></>}
             </div>
           </div>
         </div>
