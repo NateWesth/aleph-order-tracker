@@ -1,6 +1,7 @@
 import { copyText } from "@/lib/copyText";
-import { freshStock, depletionDays } from "@/lib/stockDepletion";
-import { FunctionsHttpError } from "@supabase/supabase-js";
+import { depletionDays } from "@/lib/stockDepletion";
+import { appStockMap, appStockQuantity, type AppStockBalance } from "@/lib/appStock";
+import AppStockPanel from "./buying-sheet/AppStockPanel";
 import { readAllRows } from "@/lib/readAllRows";
 import { readRowsByIds } from "@/lib/readRowsByIds";
 import { buyingRequirement, buyingPOCoverage, buyingShortfall, isOpenBuyingOrder, buyingOrderQuantity, allocateBuyingQuantity, createQuantityPool, buyingCsvCell } from "@/lib/buyingSheet";
@@ -93,9 +94,8 @@ export default function BuyingSheetPage() {
   const [zohoLoading, setZohoLoading] = useState(false);
   const [headerOpen, setHeaderOpen] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("buying-header-open") === "1");
   const [refreshing, setRefreshing] = useState(false);
-  const [inventoryRefreshing, setInventoryRefreshing] = useState(false);
-  const inventoryRefreshInFlight = useRef(false);
-  const [zohoData, setZohoData] = useState<ZohoStockData | null>(null);
+  const [appBalances, setAppBalances] = useState<AppStockBalance[]>([]);
+  const [stockOpen, setStockOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [supplierFilter, setSupplierFilter] = useState<string>("all");
   const [showOnlyNeedOrder, setShowOnlyNeedOrder] = useState(true);
@@ -175,7 +175,7 @@ export default function BuyingSheetPage() {
   }, [insightsReady]);
 
   // Live feed: re-pull local demand whenever orders / items / POs change
-  useLiveData(["orders", "order_items", "order_purchase_orders"], () => {
+  useLiveData(["orders", "order_items", "order_purchase_orders", "app_stock_balances"], () => {
     void fetchLocalDataRef.current();
     fetchLastPurchaseDates();
   }, { enabled: insightsReady, fallbackIntervalMs: 15_000, debounceMs: 1500, channelName: "buying-sheet-local-live-data" });
@@ -210,28 +210,6 @@ export default function BuyingSheetPage() {
     setRefreshing(true);
     try { await fetchLocalDataRef.current(); }
     finally { setRefreshing(false); }
-  };
-
-  const refreshInventory = async () => {
-    if (inventoryRefreshInFlight.current) return;
-    inventoryRefreshInFlight.current = true;
-    setInventoryRefreshing(true);
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData.session?.access_token;
-      if (!token) throw new Error('Please sign in again before refreshing stock.');
-      const { data, error } = await supabase.functions.invoke('buying-sheet-data', {
-        body: { action: 'refresh_inventory' },
-        headers: { Authorization: `Bearer ${token}`, apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY },
-      });
-      if (error) throw new Error(error instanceof FunctionsHttpError ? await error.context.text() : error.message);
-      if (!data?.inventoryRefreshed || data.stale) throw new Error(data?.warning || data?.error || 'Stock could not refresh; previous figures were retained.');
-      // Read the saved result back through the same shared cache used by other devices.
-      await fetchLocalDataRef.current();
-      toast({ title: 'Zoho stock refreshed', description: `${data.itemCount} catalogue items checked.` });
-    } catch (error) {
-      toast({ title: 'Stock refresh failed', description: error instanceof Error ? error.message : 'Zoho is unavailable. Please retry.', variant: 'destructive' });
-    } finally { inventoryRefreshInFlight.current = false; setInventoryRefreshing(false); }
   };
 
   const copyWithFeedback = async (text: string, description: string) => {
@@ -314,14 +292,11 @@ export default function BuyingSheetPage() {
       if (cacheError) throw cacheError;
 
       const payload = cached;
-      if (!payload?.payload) throw new Error("No stock snapshot is available yet");
-
       const next = (payload?.payload || {}) as unknown as ZohoStockData;
-      setZohoData(next);
-      setLastRefreshedAt(payload?.fetched_at ? new Date(payload.fetched_at) : new Date());
+      setLastRefreshedAt(payload?.fetched_at ? new Date(payload.fetched_at) : null);
       return next;
     } catch (error) {
-      throw new Error('The shared stock snapshot could not be verified. Refresh before ordering.');
+      throw new Error('Supplier cost information could not be loaded. Refresh before ordering.');
     } finally { setZohoLoading(false); }
   };
 
@@ -492,8 +467,10 @@ export default function BuyingSheetPage() {
     loadInFlight.current = true;
     if (!hasLoaded.current) setLoading(true);
     try {
-      const [snapshot, live, syncStatus] = await Promise.all([fetchZohoData(), fetchLiveCoverage(),supabase.from('buying_sync_state').select('last_success_at,running,error').eq('id',true).maybeSingle()]);
+      const [snapshot, live, syncStatus, stockBalances] = await Promise.all([fetchZohoData(), fetchLiveCoverage(),supabase.from('buying_sync_state').select('last_success_at,running,error').eq('id',true).maybeSingle(), readAllRows((from, to) => supabase.from('app_stock_balances').select('*').order('sku').range(from, to))]);
       if(syncStatus.error)throw syncStatus.error;
+      setAppBalances(stockBalances);
+      const sharedStock = appStockMap(stockBalances);
       setAutomaticRefresh(syncStatus.data);
       setLiveCoverageAsOf(live?.asOf ? new Date(live.asOf) : null);
       const invoicedPool = createQuantityPool((live?.invoiced || []).map(i => [`${i.orderId}|${(i.sku || "").trim().toUpperCase()}`, i.qty] as [string, number]));
@@ -565,7 +542,7 @@ export default function BuyingSheetPage() {
       // POs). Each unit covers demand once, oldest waiting lines first.
       const livePOs = live?.purchaseOrders || {};
       const poPool = createQuantityPool(Object.entries(livePOs).map(([sku, p]) => [sku.trim().toUpperCase(), p.outstanding] as [string, number]));
-      const stockPool = createQuantityPool(Object.entries(zohoStock).map(([sku, stock]) => [sku.trim().toUpperCase(), freshStock(stock) ?? 0] as [string, number]));
+      const stockPool = createQuantityPool(stockBalances.map(balance => [balance.sku, appStockQuantity(balance) ?? 0] as [string, number]));
       const buyingRows: BuyingSheetRow[] = Array.from(skuMap.values()).sort((a, b) => a.oldestCreatedAt.localeCompare(b.oldestCreatedAt) || a.rowKey.localeCompare(b.rowKey)).map(entry => {
         // Shared miscellaneous SKUs are not fungible inventory. Applying the
         // catalogue's combined stock to every custom line would falsely hide
@@ -574,12 +551,12 @@ export default function BuyingSheetPage() {
         const livePO = entry.isMiscellaneous ? undefined : livePOs[entry.sku];
         // Live open-PO total for this SKU replaces the old snapshot figure.
         const zohoOnPurchaseOrder = live ? Math.max(0, livePO?.outstanding || 0) : Math.max(0, z.onPurchaseOrder || 0);
-        const pooled = entry.isMiscellaneous ? 0 : poPool.take(entry.sku, entry.totalNeeded);
-        const onPurchaseOrder = buyingPOCoverage(entry.totalNeeded, entry.allocatedOnPurchaseOrder, pooled, entry.isMiscellaneous);
-        const poVariance = Math.abs(zohoOnPurchaseOrder - onPurchaseOrder);
-        const verifiedStock = entry.isMiscellaneous ? null : freshStock(zohoStock[entry.sku]);
-        const stockOnHand = Math.max(0, verifiedStock ?? 0);
-        const availableStock = entry.isMiscellaneous ? 0 : stockPool.take(entry.sku, Math.max(0, entry.totalNeeded - onPurchaseOrder));
+        const verifiedStock = entry.isMiscellaneous ? null : appStockQuantity(sharedStock[entry.sku]);
+        const availableStock = entry.isMiscellaneous ? 0 : stockPool.take(entry.sku, entry.totalNeeded);
+        const pooled = entry.isMiscellaneous ? 0 : poPool.take(entry.sku, Math.max(0, entry.totalNeeded - availableStock));
+        const onPurchaseOrder = buyingPOCoverage(entry.totalNeeded - availableStock, entry.allocatedOnPurchaseOrder, pooled, entry.isMiscellaneous);
+        const poVariance = Math.abs(zohoOnPurchaseOrder - entry.allocatedOnPurchaseOrder);
+        const stockOnHand = availableStock;
         const stockVerified = verifiedStock !== null;
         const toOrder = buyingShortfall(entry.totalNeeded, availableStock, onPurchaseOrder);
         // Zoho vendor (from historical POs) takes priority as the suggested supplier
@@ -1202,13 +1179,14 @@ export default function BuyingSheetPage() {
   return (
     <TooltipProvider>
       <div className={`procurement-page aleph-page-workspace aleph-buying-workspace app-no-x-scroll min-w-0 w-full max-w-full space-y-5 overflow-x-hidden ${isFullscreen ? "fixed inset-0 z-40 h-[100dvh] bg-background p-3 sm:p-5 overflow-y-auto overflow-x-hidden overscroll-contain" : ""}`} ref={printRef}>
+        <Dialog open={stockOpen} onOpenChange={setStockOpen}><DialogContent className="w-[calc(100%-2rem)] max-w-3xl max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>App stock</DialogTitle></DialogHeader><AppStockPanel balances={appBalances} onChanged={() => fetchLocalDataRef.current()} /></DialogContent></Dialog>
         {loadError && <div role="alert" className="border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">Buying Sheet could not refresh: {loadError}</div>}
         <div role="status" className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
           {automaticRefresh?.last_success_at ? `Open supplier POs and customer invoices fully checked ${new Date(automaticRefresh.last_success_at).toLocaleString()} — already-invoiced units and units on open POs are deducted.` : liveCoverageAsOf ? `Latest saved supplier PO or invoice update: ${liveCoverageAsOf.toLocaleString()} — already-invoiced units and units on open POs are deducted; a complete automatic check has not finished yet.` : "Live supplier PO and invoice figures could not be loaded; quantities may include items already ordered or invoiced."}
           {lastRefreshedAt && <> Latest saved Zoho update: {lastRefreshedAt.toLocaleString()}.</>}
           <span className="block">Automatic checks: 07:00, 12:00 and 17:00 South African time.{automaticRefresh?.running && !automaticRefresh.error && ' Update in progress…'}{automaticRefresh?.error && ' Last automatic check failed; previous figures retained.'}</span>
         </div>
-        {rows.some(row => !row.isMiscellaneous && !row.stockVerified) && <div role="status" className="border border-border bg-muted/40 p-3 text-sm text-muted-foreground">Stock is unverified for {rows.filter(row => !row.isMiscellaneous && !row.stockVerified).length} items with missing or stale inventory. Verify availability before purchasing; suggested quantities exclude unverified stock.</div>}
+        {rows.some(row => !row.isMiscellaneous && !row.stockVerified) && <div role="status" className="border border-border bg-muted/40 p-3 text-sm text-muted-foreground">Opening app stock counts are missing for {rows.filter(row => !row.isMiscellaneous && !row.stockVerified).length} items.</div>}
         {/* ── Sticky Header ── */}
         <div className="sticky top-0 z-20 -mx-1 px-1 pb-3 bg-background/88 backdrop-blur-xl supports-[backdrop-filter]:bg-background/72">
           <div className="procurement-command-center rounded-[24px] border border-border/60 bg-card/92 shadow-xl shadow-black/[0.04] overflow-hidden mb-3">
@@ -1231,7 +1209,7 @@ export default function BuyingSheetPage() {
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Button variant="ghost" size="sm" onClick={() => setHeaderOpen(o => { localStorage.setItem("buying-header-open", o ? "0" : "1"); return !o; })} className="h-8 gap-1" aria-expanded={headerOpen}>{headerOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}{headerOpen ? "Hide views & filters" : "Views & filters"}</Button>
-                <Button variant="outline" size="sm" disabled={inventoryRefreshing} onClick={() => void refreshInventory()} className="h-8 gap-1.5">{inventoryRefreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4" />}{inventoryRefreshing ? 'Checking Zoho…' : 'Refresh Zoho stock'}</Button>
+                <Button variant="outline" size="sm" onClick={() => setStockOpen(true)} className="h-8 gap-1.5"><Package className="h-4 w-4" />App stock</Button>
                 <Button variant="outline" size="sm" disabled={refreshing || zohoLoading} onClick={() => void refreshSheet()} className="h-9 gap-1.5">{refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <History className="h-4 w-4" />}{refreshing ? "Refreshing…" : "Refresh"}</Button>
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="outline" size="icon" onClick={toggleFullscreen} className="h-9 w-9" aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
@@ -1332,7 +1310,7 @@ export default function BuyingSheetPage() {
         {/* Event-driven sync status */}
         {lastRefreshedAt && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5"><Zap className="h-3.5 w-3.5 text-primary" />Shared stock snapshot · {lastRefreshedAt.toLocaleString()}</span>
+            <span className="flex items-center gap-1.5"><Zap className="h-3.5 w-3.5 text-primary" />Supplier cost snapshot · {lastRefreshedAt.toLocaleString()}</span>
           </div>
         )}
 
@@ -1381,7 +1359,7 @@ export default function BuyingSheetPage() {
           <BuyingSheetSummary totals={totals} avgDaysWaiting={avgDaysWaiting} supplierCount={uniqueSuppliers.length} />
           <SupplierPriceAlerts rows={rows} />
           <SupplierReliabilityPanel {...supplierData} />
-          <StockDepletionAlerts stock={zohoData} rows={rows} suggested={suggestedRows} />
+          <StockDepletionAlerts stock={appBalances} rows={rows} suggested={suggestedRows} />
 
           <ProcurementSuggestionsPanel
             items={rows
