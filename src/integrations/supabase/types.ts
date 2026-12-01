@@ -14,6 +14,96 @@ export type Database = {
   }
   public: {
     Tables: {
+      app_stock_balances: {
+        Row: {
+          available: number
+          created_at: string
+          initialized: boolean
+          item_name: string
+          revision: number
+          sku: string
+          updated_at: string
+        }
+        Insert: {
+          available?: number
+          created_at?: string
+          initialized?: boolean
+          item_name: string
+          revision?: number
+          sku: string
+          updated_at?: string
+        }
+        Update: {
+          available?: number
+          created_at?: string
+          initialized?: boolean
+          item_name?: string
+          revision?: number
+          sku?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      app_stock_movements: {
+        Row: {
+          action: string
+          balance_after: number
+          command: Json
+          created_at: string
+          created_by: string
+          delta: number
+          id: string
+          order_item_id: string | null
+          quantity: number
+          reason: string
+          sku: string
+          updated_at: string
+        }
+        Insert: {
+          action: string
+          balance_after: number
+          command: Json
+          created_at?: string
+          created_by: string
+          delta: number
+          id: string
+          order_item_id?: string | null
+          quantity: number
+          reason: string
+          sku: string
+          updated_at?: string
+        }
+        Update: {
+          action?: string
+          balance_after?: number
+          command?: Json
+          created_at?: string
+          created_by?: string
+          delta?: number
+          id?: string
+          order_item_id?: string | null
+          quantity?: number
+          reason?: string
+          sku?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "app_stock_movements_order_item_id_fkey"
+            columns: ["order_item_id"]
+            isOneToOne: false
+            referencedRelation: "order_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "app_stock_movements_sku_fkey"
+            columns: ["sku"]
+            isOneToOne: false
+            referencedRelation: "app_stock_balances"
+            referencedColumns: ["sku"]
+          },
+        ]
+      }
       buying_sheet_cache: {
         Row: {
           fetched_at: string
@@ -4298,6 +4388,19 @@ export type Database = {
         Returns: string
       }
       reconcile_operational_leave_cover: { Args: never; Returns: undefined }
+      record_app_stock: {
+        Args: {
+          p_action: string
+          p_item_name: string
+          p_order_item_id?: string
+          p_quantity: number
+          p_reason: string
+          p_request_id: string
+          p_revision: number
+          p_sku: string
+        }
+        Returns: Json
+      }
       record_dispatch_receipt: {
         Args: {
           p_id: string
