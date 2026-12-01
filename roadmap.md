@@ -96,3 +96,6 @@
 - [x] workshop list+detail redesign (board groups + centered bubble matching Collections & Deliveries)
 - [x] remove duplicate public/index.html
 - [x] bulk-move supplier collections without errors
+
+- [ ] Replace Zoho inventory in buying with shared app stock, auditable movements and guarded order allocations
+- [ ] Test stock concurrency, purchasing coverage and shared stock controls
