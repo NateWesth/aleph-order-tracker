@@ -97,5 +97,6 @@
 - [x] remove duplicate public/index.html
 - [x] bulk-move supplier collections without errors
 
-- [ ] Replace Zoho inventory in buying with shared app stock, auditable movements and guarded order allocations
-- [ ] Test stock concurrency, purchasing coverage and shared stock controls
+- [x] Replace Zoho inventory in buying with shared app stock, auditable movements and guarded order allocations
+- [x] Test stock concurrency, purchasing coverage and shared stock controls
+- [ ] Verify App stock while signed in — external sign-in unavailable in the sandbox
