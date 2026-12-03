@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.8";
+import { APP_URL, firstName, simpleOperationalEmail } from "../_shared/operational-email.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -92,7 +93,7 @@ serve(async (req) => {
     }
 
     // Build invite URL - points to portal signup page
-    const appUrl = "https://aleph-order-tracker.lovable.app";
+    const appUrl = APP_URL;
     const inviteUrl = `${appUrl}/portal/invite?token=${invitation.token}`;
 
     // Send email via Resend
@@ -108,29 +109,16 @@ serve(async (req) => {
           from: "Aleph Orders <noreply@resend.dev>",
           to: [email],
           subject: `You've been invited to view your orders - ${company.name}`,
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 40px 20px;">
-              <div style="text-align: center; margin-bottom: 32px;">
-                <h1 style="color: #1a1a2e; font-size: 24px; margin: 0;">Aleph Orders</h1>
-                <p style="color: #6b7280; font-size: 14px; margin-top: 4px;">Client Portal Invitation</p>
-              </div>
-              
-              <div style="background: #f9fafb; border-radius: 12px; padding: 32px; margin-bottom: 24px;">
-                <h2 style="color: #1a1a2e; font-size: 20px; margin: 0 0 12px;">You're invited!</h2>
-                <p style="color: #4b5563; font-size: 15px; line-height: 1.6; margin: 0 0 24px;">
-                  You've been invited to access the <strong>${company.name}</strong> client portal where you can track your orders in real-time.
-                </p>
-                
-                <a href="${inviteUrl}" style="display: inline-block; background: hsl(270, 76%, 52%); color: white; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-weight: 600; font-size: 15px;">
-                  Accept Invitation
-                </a>
-              </div>
-              
-              <p style="color: #9ca3af; font-size: 12px; text-align: center;">
-                This invitation expires in 7 days. If you didn't expect this email, you can ignore it.
-              </p>
-            </div>
-          `,
+          html: simpleOperationalEmail({
+            eyebrow: "Aleph client portal",
+            title: `Your ${company.name} order portal`,
+            greeting: `Hello ${firstName(email)},`,
+            intro: `You have been invited to follow ${company.name} orders, view progress and request reorders in one secure place.`,
+            details: [["Client", company.name], ["Access", "Private company portal"], ["Invitation valid", "7 days"]],
+            ctaLabel: "Accept invitation",
+            ctaUrl: inviteUrl,
+            footerNote: "If you did not expect this invitation, you can ignore this email.",
+          }),
         }),
       });
 

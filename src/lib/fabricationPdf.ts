@@ -9,6 +9,7 @@ export const FABRICATION_STAGES = [
   ["welding", "Welding"],
   ["assembly", "Assembly"],
   ["spray_painting", "Spray painting"],
+  ["tilling", "Tilling"],
   ["ready_for_collection", "Ready for collection"],
   ["completed", "Completed"],
 ] as const;

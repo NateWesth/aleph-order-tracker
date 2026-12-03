@@ -100,3 +100,9 @@
 - [x] Replace Zoho inventory in buying with shared app stock, auditable movements and guarded order allocations
 - [x] Test stock concurrency, purchasing coverage and shared stock controls
 - [ ] Verify App stock while signed in — external sign-in unavailable in the sandbox
+
+
+- [ ] Make grouped, editable client/supplier route stops and document details work in the live route flow
+- [ ] Diagnose and repair PO Tracker refresh/update accuracy and verify saved Zoho PO data reaches the screen
+- [ ] Add Tilling as a fabrication stage without disturbing existing projects or saved hours
+- [ ] Redesign selected outgoing emails and verify their templates without sending production email

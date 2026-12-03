@@ -29,6 +29,7 @@ const STAGE_TONE: Record<string, string> = {
   welding: "border-l-logo-magenta text-logo-magenta bg-logo-magenta/10",
   assembly: "border-l-rose-400 text-rose-400 bg-rose-400/10",
   spray_painting: "border-l-lime-500 text-lime-500 bg-lime-500/10",
+  tilling: "border-l-primary text-primary bg-primary/10",
   ready_for_collection: "border-l-emerald-500 text-emerald-500 bg-emerald-500/10",
   completed: "border-l-muted-foreground text-muted-foreground bg-muted",
 };

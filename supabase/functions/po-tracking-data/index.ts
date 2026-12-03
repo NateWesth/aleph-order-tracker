@@ -229,11 +229,12 @@ Deno.serve(async (req) => {
     )
     const fetchedAt = new Date().toISOString()
 
-    await supabase.from('po_tracking_cache').upsert({
+    const { error: cacheError } = await supabase.from('po_tracking_cache').upsert({
       id: CACHE_ID,
       payload: purchaseOrders,
       fetched_at: fetchedAt,
     })
+    if (cacheError) throw new Error(`Could not save the refreshed PO snapshot: ${cacheError.message}`)
 
     return new Response(JSON.stringify({
       success: true,
@@ -241,6 +242,7 @@ Deno.serve(async (req) => {
       count: purchaseOrders.length,
       fetchedAt,
       cached: false,
+      refreshed: true,
       eventDriven: true,
     }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -331,7 +333,10 @@ async function fetchOutstandingPurchaseOrders(accessToken: string, orgId: string
           return { summary, po: await fetchPurchaseOrderDetail(accessToken, orgId, id) }
         } catch (e) {
           console.error(`Failed to fetch PO ${summary.purchaseorder_id}:`, e)
-          return cached ? { summary, cached } : null
+          // Never persist a partial snapshot: one failed detail read must not
+          // make an outstanding PO disappear or advance the shared timestamp.
+          if (cached) return { summary, cached }
+          throw new Error(`Could not read PO ${summary.purchaseorder_number || id}; the previous complete snapshot was kept`)
         }
       })
     )

@@ -26,6 +26,7 @@ import {
   Package,
   FileText,
   Mail,
+  RefreshCw,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -35,6 +36,7 @@ import OrderDetailsDialog from "@/components/orders/components/OrderDetailsDialo
 import PageHeader from "@/components/ui/PageHeader";
 import { getPurchaseOrderLineDisplayName, getPurchaseOrderLineSecondaryName } from "@/lib/itemDisplay";
 import { cn } from "@/lib/utils";
+import { applyLocalPOCollectionProgress } from "@/lib/poTracking";
 
 interface POLine {
   sku: string;
@@ -81,12 +83,6 @@ interface LocalCollectionProgress {
   lines: Record<string, number>;
 }
 
-const poLineKey = (line: Pick<POLine, "sku" | "name" | "description">) => {
-  const sku = String(line.sku || "").trim().toLowerCase();
-  if (sku) return `sku:${sku}`;
-  return `nm:${String(line.name || "").trim().toLowerCase()}|${String(line.description || "").trim().toLowerCase()}`;
-};
-
 const money = (n: number) =>
   `R${n.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -101,6 +97,8 @@ export default function POTrackingPage() {
   const [selectedOrder, setSelectedOrder] = useState<OrderWithCompany | null>(null);
   const [detailsDialogOpen, setDetailsDialogOpen] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState("");
   const [collectionProgress, setCollectionProgress] = useState<Record<string, LocalCollectionProgress>>({});
   const { toast } = useToast();
   const isMobile = useIsMobile();
@@ -264,6 +262,11 @@ export default function POTrackingPage() {
       const purchaseOrders = (payload?.payload || []) as unknown as ZohoPO[];
       setPos(purchaseOrders);
       setFetchedAt(payload?.fetched_at || null);
+      const age = payload?.fetched_at ? Date.now() - new Date(payload.fetched_at).getTime() : Number.POSITIVE_INFINITY;
+      if (cached?.payload && age > 10 * 60_000) {
+        setSyncMessage("The saved Zoho snapshot is stale; updating it in the background…");
+        window.setTimeout(() => void refreshFromZoho(), 0);
+      }
       // Large accounts previously mounted every vendor, PO and line on first paint.
       // Expanding on demand keeps the initial web and mobile render fast.
       setOpenVendors(new Set());
@@ -279,21 +282,42 @@ export default function POTrackingPage() {
     }
   };
 
+  const refreshFromZoho = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setSyncMessage("");
+    try {
+      const { data, error } = await supabase.functions.invoke("po-tracking-data", { body: { refresh: true } });
+      if (error) {
+        let message = error.message;
+        if (error.context instanceof Response) {
+          try { message = (await error.context.json()).error || message; } catch { /* keep the original error */ }
+        }
+        throw new Error(message);
+      }
+      if (data?.error) throw new Error(data.error);
+      if (!Array.isArray(data?.purchaseOrders)) throw new Error("Zoho returned an invalid purchase-order response");
+      setPos(data.purchaseOrders as ZohoPO[]);
+      setFetchedAt(data.fetchedAt || null);
+      if (data.syncInProgress) {
+        setSyncMessage("Another Zoho update is already running. This page will update when it finishes.");
+      } else if (data.cached) {
+        setSyncMessage("Zoho was checked within the last 10 minutes. The latest saved result is shown.");
+      } else {
+        setSyncMessage(`Updated from Zoho · ${data.purchaseOrders.length} outstanding POs`);
+        toast({ title: "PO Tracker updated", description: "Latest outstanding purchase orders are now shown." });
+      }
+    } catch (error: any) {
+      const message = error?.message || "Could not update purchase orders from Zoho";
+      setSyncMessage(message);
+      toast({ title: "Zoho update failed", description: `${message}. Existing POs remain visible.`, variant: "destructive" });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const displayPos = useMemo(
-    () => pos.map((po) => {
-      const local = collectionProgress[po.purchaseOrderId];
-      if (!local) return po;
-      return {
-        ...po,
-        lines: po.lines.map((line) => ({
-          ...line,
-          quantityReceived: Math.min(
-            line.quantity,
-            Math.max(Number(line.quantityReceived || 0), Number(local.lines[poLineKey(line)] || 0)),
-          ),
-        })),
-      };
-    }),
+    () => pos.map((po) => applyLocalPOCollectionProgress(po, collectionProgress[po.purchaseOrderId])),
     [pos, collectionProgress],
   );
 
@@ -398,8 +422,8 @@ export default function POTrackingPage() {
         icon={FileText}
         description={
           fetchedAt
-            ? `Live webhook cache · updated ${format(new Date(fetchedAt), "dd MMM yyyy HH:mm")} · POs disappear once a vendor bill is raised`
-            : "Live webhook cache · POs appear when Zoho sends a document event"
+            ? `Saved Zoho snapshot · updated ${format(new Date(fetchedAt), "dd MMM yyyy HH:mm")} · outstanding units use physical receipts`
+            : "No saved Zoho snapshot yet · use Update from Zoho"
         }
         stats={[
           { label: "suppliers", value: vendorGroups.length, icon: Truck },
@@ -407,18 +431,26 @@ export default function POTrackingPage() {
           { label: `units · ${money(totalOutstandingValue)}`, value: totalOutstandingUnits, icon: Package },
         ]}
         toolbar={
-          <div className="relative w-full">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search by supplier, PO number, SKU, item, or linked order..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-9"
-            />
+          <div className="flex w-full flex-col gap-2 sm:flex-row">
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                aria-label="Search purchase orders"
+                placeholder="Search by supplier, PO number, SKU, item, or linked order..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-9"
+              />
+            </div>
+            <Button type="button" variant="outline" disabled={refreshing} onClick={() => void refreshFromZoho()}>
+              <RefreshCw className={cn("mr-2 h-4 w-4", refreshing && "animate-spin")} />
+              {refreshing ? "Updating…" : "Update from Zoho"}
+            </Button>
           </div>
         }
       />
 
+      {syncMessage && <p role="status" className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground">{syncMessage}</p>}
 
       {vendorGroups.length === 0 ? (
         <Card>
@@ -426,7 +458,7 @@ export default function POTrackingPage() {
             <Truck className="h-12 w-12 mx-auto text-muted-foreground/50 mb-4" />
             <p className="text-lg font-medium text-muted-foreground">No outstanding purchase orders</p>
             <p className="text-sm text-muted-foreground mt-1">
-              Every Zoho purchase order has been fully billed
+              No POs have outstanding physical quantities in the saved Zoho snapshot
             </p>
           </CardContent>
         </Card>

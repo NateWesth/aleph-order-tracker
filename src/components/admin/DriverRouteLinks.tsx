@@ -39,7 +39,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
   const [driver, setDriver] = useState("all");
   const [tab, setTab] = useState<"stops" | "runs">("stops");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [van, setVan] = useState<VanStop[] | null>(null);
+  const [van, setVan] = useState<PartyStop<VanStop>[] | null>(null);
   const [fleet, setFleet] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -198,7 +198,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <p className="font-semibold">{g.name} <span className="text-xs text-muted-foreground">· {g.parties.length + g.missing.length} stop{g.parties.length + g.missing.length === 1 ? "" : "s"} · {g.stops.length + g.missing.length} document{g.stops.length + g.missing.length === 1 ? "" : "s"}</span></p>
                 {!!g.stops.length && <div className="flex gap-1.5">
-                  <Button size="sm" variant="outline" onClick={() => setVan(g.stops)}><Smartphone className="mr-1 h-4 w-4" />Van mode</Button>
+                  <Button size="sm" variant="outline" onClick={() => setVan(g.parties)}><Smartphone className="mr-1 h-4 w-4" />Van mode</Button>
                   <RouteExportLinks addresses={g.parties.map(p => p.addr)} />
                 </div>}
               </div>
@@ -222,7 +222,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
                   <p className="font-semibold">{r.name} <span className="text-xs text-muted-foreground">· {new Date(r.route_date).toLocaleDateString("en-ZA")} · {memberName(r.driver_id)} · {parties.length} stop{parties.length === 1 ? "" : "s"}</span></p>
                   <div className="flex gap-1.5">
                     <Button size="sm" variant="outline" onClick={() => startEdit(r)}><Pencil className="mr-1 h-4 w-4" />Edit</Button>
-                    {!!parties.length && <><Button size="sm" variant="outline" onClick={() => setVan(stops)}><Smartphone className="mr-1 h-4 w-4" />Van mode</Button>
+                    {!!parties.length && <><Button size="sm" variant="outline" onClick={() => setVan(parties)}><Smartphone className="mr-1 h-4 w-4" />Van mode</Button>
                     <RouteExportLinks addresses={parties.map(p => p.addr)} /></>}
                   </div>
                 </div>
@@ -235,7 +235,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
         </div>
       </DialogContent>
     </Dialog>
-    {van && <DriverVanMode stops={van} onClose={() => setVan(null)} onSaved={() => onSaved?.()} />}
+    {van && <DriverVanMode parties={van} onClose={() => setVan(null)} onSaved={() => onSaved?.()} onOpenDoc={(doc) => { setVan(null); onClose(); onOpenDoc?.(doc); }} />}
     {fleet && <FleetTracker routes={routes} onClose={() => setFleet(false)} />}
   </>;
 }
