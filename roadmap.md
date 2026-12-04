@@ -102,7 +102,8 @@
 - [ ] Verify App stock while signed in — external sign-in unavailable in the sandbox
 
 
-- [ ] Make grouped, editable client/supplier route stops and document details work in the live route flow
-- [ ] Diagnose and repair PO Tracker refresh/update accuracy and verify saved Zoho PO data reaches the screen
-- [ ] Add Tilling as a fabrication stage without disturbing existing projects or saved hours
-- [ ] Redesign selected outgoing emails and verify their templates without sending production email
+- [x] Apply grouped client/supplier stops to planning, editing, Van mode and document details
+- [x] Add automatic stale-snapshot recovery and manual Zoho refresh; correct app-received pending quantities and preserve complete snapshots on failed reads
+- [ ] Run PO Tracker's live Zoho refresh with a staff session — this external Supabase environment cannot provide one
+- [x] Add Tilling after Spray painting and before Ready for collection; no existing projects or hours changed
+- [x] Redesign daily reports, staff alerts, client invitations, completed-order files and payout emails; desktop/phone previews checked without sending production email

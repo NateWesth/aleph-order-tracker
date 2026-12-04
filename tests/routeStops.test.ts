@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { DispatchDocument } from "./dispatchDocuments";
-import { groupByParty, routeStopsFromParties } from "./routeStops";
+import type { DispatchDocument } from "../src/lib/dispatchDocuments";
+import { groupByParty, routeStopsFromParties } from "../src/lib/routeStops";
 
 const doc = (id: string, kind: "collection" | "delivery", reference: string): DispatchDocument => ({
   id, kind, source_id: id, reference, contact_name: "Aleph Client", address: "1 Main Road",

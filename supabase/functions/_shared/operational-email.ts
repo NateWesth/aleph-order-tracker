@@ -47,5 +47,5 @@ export function buildTextPdf(title:string,lines:string[]){
   const visible=[title,"",...lines].slice(0,55);let stream="BT\n/F1 9 Tf\n";let y=755;for(const line of visible){stream+=`1 0 0 1 36 ${y} Tm\n(${clean(line)}) Tj\n`;y-=13;}stream+="ET";
   const objects=["<</Type/Catalog/Pages 2 0 R>>","<</Type/Pages/Kids[3 0 R]/Count 1>>","<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",`<</Length ${new TextEncoder().encode(stream).length}>>\nstream\n${stream}\nendstream`,"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
   let pdf="%PDF-1.4\n";const offsets=[0];objects.forEach((obj,index)=>{offsets.push(new TextEncoder().encode(pdf).length);pdf+=`${index+1} 0 obj\n${obj}\nendobj\n`;});const xref=new TextEncoder().encode(pdf).length;pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`;for(let i=1;i<offsets.length;i++)pdf+=`${String(offsets[i]).padStart(10,"0")} 00000 n \n`;pdf+=`trailer<</Size ${objects.length+1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
-  return base64Encode(new TextEncoder().encode(pdf));
+  return base64Encode(new TextEncoder().encode(pdf).buffer as ArrayBuffer);
 }

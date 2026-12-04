@@ -33,36 +33,32 @@ function buildHtml(repName: string, event: Event, batch: any, portalUrl: string)
     month: "long", year: "numeric", timeZone: "UTC",
   });
   const headline: Record<Event, string> = {
-    locked: `Your ${periodLabel} commission period is now locked`,
-    approved: `Your ${periodLabel} payout has been approved`,
-    paid: `Your ${periodLabel} payout has been paid`,
+    locked: `${periodLabel} commission locked`,
+    approved: `${periodLabel} payout approved`,
+    paid: `${periodLabel} payout paid`,
   };
   const intro: Record<Event, string> = {
-    locked: "Your invoices for the period have been finalised. The amounts below are now committed and visible in your rep portal.",
-    approved: "Your payout batch has been approved by admin and is queued for payment.",
-    paid: `Your payout has been processed${batch.paid_reference ? ` (ref: <strong>${batch.paid_reference}</strong>)` : ""}. Please check your account.`,
+    locked: "Your invoices for this period have been finalised. The committed amounts are now visible in your rep portal.",
+    approved: "Your payout has been approved by admin and is queued for payment.",
+    paid: "Your payout has been processed. Please check your account and review the saved statement.",
   };
-  return `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f5f5f7;padding:24px;color:#141619;">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.06);">
-    <div style="background:linear-gradient(135deg,#141619,#2a2d33);color:#fafafa;padding:24px 28px;">
-      <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;">Aleph Commissions</div>
-      <div style="font-size:22px;font-weight:600;margin-top:6px;">${headline[event]}</div>
-    </div>
-    <div style="padding:24px 28px;">
-      <p style="margin:0 0 16px;">Hi ${repName},</p>
-      <p style="margin:0 0 20px;color:#4a4d55;line-height:1.5;">${intro[event]}</p>
-      <table style="width:100%;border-collapse:collapse;margin-bottom:20px;font-size:14px;">
-        <tr><td style="padding:10px 0;border-bottom:1px solid #eee;color:#6b6f78;">Period</td><td style="padding:10px 0;border-bottom:1px solid #eee;text-align:right;font-weight:500;">${periodLabel}</td></tr>
-        <tr><td style="padding:10px 0;border-bottom:1px solid #eee;color:#6b6f78;">Invoices</td><td style="padding:10px 0;border-bottom:1px solid #eee;text-align:right;font-weight:500;">${batch.invoice_count}</td></tr>
-        <tr><td style="padding:10px 0;border-bottom:1px solid #eee;color:#6b6f78;">Gross commission</td><td style="padding:10px 0;border-bottom:1px solid #eee;text-align:right;font-weight:500;">${formatCurrency(Number(batch.gross_commission))}</td></tr>
-        <tr><td style="padding:10px 0;border-bottom:1px solid #eee;color:#6b6f78;">Adjustments</td><td style="padding:10px 0;border-bottom:1px solid #eee;text-align:right;font-weight:500;">${formatCurrency(Number(batch.adjustments_total))}</td></tr>
-        <tr><td style="padding:12px 0;color:#141619;font-weight:600;">Net payout</td><td style="padding:12px 0;text-align:right;font-weight:700;color:#141619;font-size:16px;">${formatCurrency(Number(batch.net_payout))}</td></tr>
-      </table>
-      <a href="${portalUrl}" style="display:inline-block;background:#141619;color:#fafafa;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:500;font-size:14px;">Open my statement</a>
-      <p style="margin:24px 0 0;color:#8a8e97;font-size:12px;line-height:1.5;">If anything looks off, reply to this email or raise a dispute from your statement page.</p>
-    </div>
-  </div>
-</body></html>`;
+  return simpleOperationalEmail({
+    eyebrow: "Aleph commissions",
+    title: headline[event],
+    greeting: `Hi ${firstName(repName)},`,
+    intro: intro[event],
+    details: [
+      ["Period", periodLabel],
+      ["Invoices", batch.invoice_count],
+      ["Gross commission", formatCurrency(Number(batch.gross_commission))],
+      ["Adjustments", formatCurrency(Number(batch.adjustments_total))],
+      ["Net payout", formatCurrency(Number(batch.net_payout))],
+      ...(batch.paid_reference ? [["Payment reference", batch.paid_reference] as [string, unknown]] : []),
+    ],
+    ctaLabel: "Open my statement",
+    ctaUrl: portalUrl,
+    footerNote: "If anything looks off, reply to this email or raise a dispute from your statement page.",
+  });
 }
 
 serve(async (req: Request): Promise<Response> => {

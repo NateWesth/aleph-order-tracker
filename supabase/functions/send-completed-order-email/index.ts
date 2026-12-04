@@ -86,49 +86,28 @@ const serve_handler = async (req: Request): Promise<Response> => {
     // Prepare email content
     const subject = `Completed Order Files - Order #${emailRequest.orderNumber}`;
     
-    // Create download links for each file
-    const fileLinks = emailRequest.files.map(file => 
-      `<li><a href="${file.file_url}" target="_blank" download="${file.file_name}" style="color: #2563eb; text-decoration: underline;">${file.file_name}</a> (${file.file_type})</li>`
-    ).join('');
+    const fileContent = emailRequest.files.length > 0
+      ? `<div style="margin-top:22px"><p style="margin:0 0 8px;font-size:12px;font-weight:750;color:#171b1e">Order files</p>${emailRequest.files.map(file =>
+        `<div style="padding:10px 0;border-bottom:1px solid #e5e8ea"><a href="${esc(file.file_url)}" target="_blank" download="${esc(file.file_name)}" style="color:#087f8c;text-decoration:underline;font-size:12px">${esc(file.file_name)}</a><span style="font-size:11px;color:#788087"> · ${esc(file.file_type)}</span></div>`
+      ).join('')}<p style="margin:10px 0 0;font-size:11px;line-height:1.5;color:#687078">Select a file name to download it securely.</p></div>`
+      : '<p style="margin:20px 0 0;font-size:12px;color:#687078">No files are attached to this order.</p>';
 
-    const emailContent = `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-        <h2 style="color: #333;">Order Completed - Files Ready for Download</h2>
-        
-        <p>Hello,</p>
-        
-        <p>We're pleased to inform you that Order #${emailRequest.orderNumber} for ${emailRequest.companyName} has been completed.</p>
-        
-        <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
-          <h3 style="margin-top: 0; color: #333;">Order Details:</h3>
-          <p><strong>Order Number:</strong> ${emailRequest.orderNumber}</p>
-          <p><strong>Company:</strong> ${emailRequest.companyName}</p>
-          <p><strong>Status:</strong> Completed</p>
-        </div>
-        
-        ${emailRequest.files.length > 0 ? `
-        <div style="margin: 20px 0;">
-          <h3 style="color: #333;">Download Files:</h3>
-          <ul style="background-color: #f8f9fa; padding: 15px; border-radius: 5px;">
-            ${fileLinks}
-          </ul>
-          <p style="font-size: 14px; color: #666; margin-top: 10px;">
-            <strong>Note:</strong> Click on any file name to download it directly to your device.
-          </p>
-        </div>
-        ` : '<p>No files are attached to this order.</p>'}
-        
-        <p>If you have any questions about this order or need additional information, please don't hesitate to contact us.</p>
-        
-        <p>Best regards,<br>
-        The Order Management Team</p>
-        
-        <hr style="margin: 30px 0; border: none; border-top: 1px solid #ddd;">
-        <p style="font-size: 12px; color: #666;">
-          This is an automated message. Please do not reply directly to this email.
-        </p>
-      </div>
-    `;
+    const emailContent = simpleOperationalEmail({
+      eyebrow: 'Completed order',
+      title: `${emailRequest.orderNumber} is complete`,
+      greeting: 'Hello,',
+      intro: `Order ${emailRequest.orderNumber} for ${emailRequest.companyName} has been completed. The saved order details and available files are ready to review.`,
+      details: [
+        ['Order', emailRequest.orderNumber],
+        ['Company', emailRequest.companyName],
+        ['Status', 'Completed'],
+        ['Files', emailRequest.files.length],
+      ],
+      contentHtml: fileContent,
+      ctaLabel: 'Open completed orders',
+      ctaUrl: `${APP_URL}/admin-dashboard`,
+      footerNote: 'This is an automated order update from Aleph Engineering and Supplies.',
+    });
 
     // Don't try to attach files - instead send download links
     console.log(`Email will contain download links for ${emailRequest.files.length} files`);
@@ -151,7 +130,7 @@ const serve_handler = async (req: Request): Promise<Response> => {
           ],
           from: {
             email: 'noreply@alepheng.co.za',
-            name: 'Order Management System'
+            name: 'Aleph Order Tracker'
           },
           content: [
             {

@@ -73,6 +73,7 @@ serve(async (req: Request): Promise<Response> => {
     console.log('📨 Request body received:', requestBody);
 
     const { orderId, orderNumber, companyName, changeType, oldStatus, newStatus, description }: NotificationRequest = requestBody;
+    const requestedChangeType = changeType as NotificationRequest['changeType'];
 
     console.log('🔍 Processing notification for:', { orderId, orderNumber, changeType });
 
@@ -97,7 +98,7 @@ serve(async (req: Request): Promise<Response> => {
 
     // For delete operations, we can't fetch the order (it's already deleted)
     // So we'll try to get company info from the companyName and skip user_id
-    if (changeType === 'deleted') {
+    if (requestedChangeType === 'deleted') {
       console.log('🗑️ Delete operation detected - skipping order lookup');
       orderData = { company_id: null, user_id: null };
     } else {
@@ -186,7 +187,7 @@ serve(async (req: Request): Promise<Response> => {
           }
         });
       }
-    } else if (changeType === 'deleted' && companyName) {
+    } else if (requestedChangeType === 'deleted' && companyName) {
       // For delete operations, try to find company users by company name
       console.log('🔍 Delete operation - finding users by company name:', companyName);
       
@@ -247,7 +248,7 @@ serve(async (req: Request): Promise<Response> => {
     }
 
     // 3. If no company users found by company_id, try by company_code (for non-delete operations)
-    if (orderData.company_id && allRecipients.filter(r => r.role === 'client').length === 0 && companyName && changeType !== 'deleted') {
+    if (orderData.company_id && allRecipients.filter(r => r.role === 'client').length === 0 && companyName && requestedChangeType !== 'deleted') {
       console.log('🔍 Trying to find users by company name/code...');
       
       // First get the company code
@@ -330,64 +331,29 @@ serve(async (req: Request): Promise<Response> => {
 
     // Generate email content based on change type
     let subject = '';
-    let emailContent = '';
+    let notificationTitle = '';
+    let notificationIntro = '';
 
-    switch (changeType) {
+    switch (requestedChangeType) {
       case 'created':
-        subject = `New Order Created - ${orderNumber}`;
-        emailContent = `
-          <h2>New Order Created</h2>
-          <p>A new order has been created:</p>
-          <ul>
-            <li><strong>Order Number:</strong> ${orderNumber}</li>
-            <li><strong>Company:</strong> ${companyName}</li>
-            <li><strong>Status:</strong> ${newStatus || 'Pending'}</li>
-            ${description ? `<li><strong>Description:</strong> ${description}</li>` : ''}
-          </ul>
-          <p>Please log in to the system to view the full order details.</p>
-        `;
+        subject = `New order · ${orderNumber}`;
+        notificationTitle = `New order ${orderNumber}`;
+        notificationIntro = `${companyName} has a new order. Open the workspace to review its items, purchasing and delivery details.`;
         break;
-
       case 'status_change':
-        subject = `Order Status Updated - ${orderNumber}`;
-        emailContent = `
-          <h2>Order Status Updated</h2>
-          <p>The status of order ${orderNumber} has been updated:</p>
-          <ul>
-            <li><strong>Order Number:</strong> ${orderNumber}</li>
-            <li><strong>Company:</strong> ${companyName}</li>
-            <li><strong>Previous Status:</strong> ${oldStatus || 'Unknown'}</li>
-            <li><strong>New Status:</strong> ${newStatus || 'Unknown'}</li>
-          </ul>
-          <p>Please log in to the system to view the updated order details.</p>
-        `;
+        subject = `Order completed · ${orderNumber}`;
+        notificationTitle = `${orderNumber} is completed`;
+        notificationIntro = `The order for ${companyName} has moved to completed. Its full activity and delivery record remain available.`;
         break;
-
       case 'updated':
-        subject = `Order Updated - ${orderNumber}`;
-        emailContent = `
-          <h2>Order Updated</h2>
-          <p>Order ${orderNumber} has been updated:</p>
-          <ul>
-            <li><strong>Order Number:</strong> ${orderNumber}</li>
-            <li><strong>Company:</strong> ${companyName}</li>
-            <li><strong>Current Status:</strong> ${newStatus || 'Unknown'}</li>
-          </ul>
-          <p>Please log in to the system to view the updated order details.</p>
-        `;
+        subject = `Order updated · ${orderNumber}`;
+        notificationTitle = `${orderNumber} has been updated`;
+        notificationIntro = `Open the order workspace to review the latest saved details for ${companyName}.`;
         break;
-
       case 'deleted':
-        subject = `Order Deleted - ${orderNumber}`;
-        emailContent = `
-          <h2>Order Deleted</h2>
-          <p>Order ${orderNumber} has been deleted:</p>
-          <ul>
-            <li><strong>Order Number:</strong> ${orderNumber}</li>
-            <li><strong>Company:</strong> ${companyName}</li>
-          </ul>
-          <p>This order is no longer available in the system.</p>
-        `;
+        subject = `Order removed · ${orderNumber}`;
+        notificationTitle = `${orderNumber} has been removed`;
+        notificationIntro = `The order for ${companyName} is no longer available in the active workspace.`;
         break;
     }
 
@@ -398,20 +364,22 @@ serve(async (req: Request): Promise<Response> => {
       try {
         console.log(`📤 Sending email ${index + 1}/${allRecipients.length} to: ${recipient.email} (${recipient.role})`);
         
-        const personalizedContent = `
-          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-            <div style="background-color: #f8f9fa; padding: 20px; border-radius: 8px;">
-              <h1 style="color: #333; margin-bottom: 20px;">Order Management System</h1>
-              <p>Hello ${recipient.name},</p>
-              ${emailContent}
-              <hr style="margin: 20px 0; border: none; border-top: 1px solid #ddd;">
-              <p style="color: #666; font-size: 12px;">
-                You are receiving this notification as ${recipient.role === 'admin' ? 'an administrator' : recipient.role === 'creator' ? 'the order creator' : 'a client user'} 
-                of the Order Management System.
-              </p>
-            </div>
-          </div>
-        `;
+        const personalizedContent = simpleOperationalEmail({
+          eyebrow: 'Aleph order update',
+          title: notificationTitle,
+          greeting: `Hello ${firstName(recipient.name)},`,
+          intro: notificationIntro,
+          details: [
+            ['Order', orderNumber],
+            ['Company', companyName],
+            ['Current status', newStatus || 'Pending'],
+            ...(oldStatus ? [['Previous status', oldStatus] as [string, unknown]] : []),
+            ...(description ? [['Description', description] as [string, unknown]] : []),
+          ],
+          ctaLabel: 'Open order workspace',
+          ctaUrl: `${req.headers.get('origin') || APP_URL}/admin-dashboard`,
+          footerNote: `You received this as ${recipient.role === 'admin' ? 'an administrator' : recipient.role === 'creator' ? 'the order creator' : 'a client user'}.`,
+        });
 
         // SendGrid API call
         const response = await fetch('https://api.sendgrid.com/v3/mail/send', {
@@ -423,7 +391,7 @@ serve(async (req: Request): Promise<Response> => {
           body: JSON.stringify({
             from: {
               email: 'noreply@alepheng.co.za',
-              name: 'Order Management System'
+              name: 'Aleph Order Tracker'
             },
             personalizations: [{
               to: [{ email: recipient.email, name: recipient.name }],
@@ -446,7 +414,7 @@ serve(async (req: Request): Promise<Response> => {
         return { success: true, email: recipient.email, result, role: recipient.role };
       } catch (error) {
         console.error(`❌ Failed to send email to ${recipient.email}:`, error);
-        return { success: false, email: recipient.email, error: error.message, role: recipient.role };
+        return { success: false, email: recipient.email, error: error instanceof Error ? error.message : String(error), role: recipient.role };
       }
     });
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FABRICATION_STAGES, stageLabel, stageIndex } from "./fabricationPdf";
+import { FABRICATION_STAGES, stageLabel, stageIndex } from "../src/lib/fabricationPdf";
 
 test("Tilling is a fabrication stage immediately before Ready for collection", () => {
   expect(stageLabel("tilling")).toBe("Tilling");

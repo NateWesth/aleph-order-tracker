@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyLocalPOCollectionProgress } from "./poTracking";
+import { applyLocalPOCollectionProgress } from "../src/lib/poTracking";
 
 const po = {
   purchaseOrderId: "po-1",
