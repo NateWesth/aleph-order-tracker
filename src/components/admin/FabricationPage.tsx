@@ -16,6 +16,7 @@ import { readAllRows } from "@/lib/readAllRows";
 import { MenuPortal, useViewportMenuPosition } from "@/hooks/useViewportMenuPosition";
 import { WorkshopHeader, WorkshopToolbar, WorkshopTabs, WorkshopPanel, DetailSection, PrioritySelect, PriorityBadge, formatDate, isOverdue, type TeamMember, memberLabel } from "@/components/admin/workshop/shared";
 import { FABRICATION_STAGES, stageLabel, stageIndex, generateFabricationPdf, PROJECT_TYPES, typeLabel, type FabProject, type FabMaterial, type FabPart, type FabTime, type FabFile } from "@/lib/fabricationPdf";
+import { fabricationProjectsForView } from "@/lib/fabricationProjects";
 
 const db = supabase as any;
 const FIELD_LABEL: Record<string, string> = { due_date: "Due date", priority: "Priority", assigned_to: "Assigned to" };
@@ -91,11 +92,13 @@ export default function FabricationPage() {
   useLiveData(["fabrication_projects", "profiles"], load);
 
   const [typeFilter, setTypeFilter] = useState<"all" | "new_build" | "repair">("all");
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return projects.filter((p) => typeFilter === "all" || (p.project_type || "new_build") === typeFilter).filter((p) => (tab === "history" ? p.stage === "completed" : p.stage !== "completed"))
-      .filter((p) => !q || [p.name, p.client_name, p.project_number].some((v) => v?.toLowerCase().includes(q)));
-  }, [projects, tab, query, typeFilter]);
+  const [stageFilter, setStageFilter] = useState("all");
+  const stageProjects = useMemo(() => fabricationProjectsForView(projects, {
+    tab: "active", stageFilter: "all", typeFilter, query,
+  }), [projects, typeFilter, query]);
+  const filtered = useMemo(() => fabricationProjectsForView(projects, {
+    tab, stageFilter, typeFilter, query,
+  }), [projects, tab, stageFilter, query, typeFilter]);
 
   const history = useMemo(() => [...filtered].sort((a, b) => (a.completed_at || a.start_date).localeCompare(b.completed_at || b.start_date)), [filtered]);
   const active = projects.filter((p) => p.stage !== "completed");
@@ -160,6 +163,22 @@ export default function FabricationPage() {
       <Button onClick={() => setCreating(true)}><Plus className="mr-1.5 h-4 w-4" />New project</Button>
     </WorkshopHeader>
 
+    <nav aria-label="Filter projects by fabrication stage" className="overflow-x-auto rounded-xl border border-border bg-card p-2">
+      <div className="flex w-max min-w-full gap-2">
+        {[{ id: "all", label: "All open" }, ...FABRICATION_STAGES.filter(([stage]) => stage !== "completed").map(([id, label]) => ({ id, label }))].map((stage) => {
+          const selectedStage = tab === "active" && stageFilter === stage.id;
+          const count = stage.id === "all" ? stageProjects.length : stageProjects.filter((project) => project.stage === stage.id).length;
+          return <button key={stage.id} type="button" aria-pressed={selectedStage}
+            onClick={() => { setTab("active"); setStageFilter(stage.id); setSelected(new Set()); }}
+            className={cn("flex items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold transition",
+              selectedStage ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground")}>
+            <span>{stage.label}</span>
+            <span className={cn("rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums", selectedStage ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>{count}</span>
+          </button>;
+        })}
+      </div>
+    </nav>
+
     <WorkshopToolbar query={query} onQuery={setQuery} placeholder="Search project, client or number…">
       <div className="flex flex-wrap items-center gap-2">
         <WorkshopTabs value={tab} onChange={(v) => { setTab(v as any); setSelected(new Set()); }} tabs={[{ id: "active", label: "Active", count: active.length }, { id: "history", label: "History", count: projects.length - active.length }]} />
@@ -183,15 +202,16 @@ export default function FabricationPage() {
           <div className="flex h-10 items-center gap-2 border-b border-border bg-muted/40 px-3 text-[11px] font-semibold text-muted-foreground">Completed projects · earliest first</div>
           <div className="divide-y divide-border">{history.length ? history.map(row) : <p className="py-10 text-center text-sm text-muted-foreground">No completed projects yet.</p>}</div>
         </section>
-      : <div className="space-y-3">{FABRICATION_STAGES.filter(([s]) => s !== "completed").map(([stage, label]) => {
-          const rows = filtered.filter((p) => p.stage === stage);
-          return <section key={stage} className={cn("overflow-hidden rounded-xl border border-border border-l-4 bg-card", STAGE_TONE[stage]?.split(" ")[0])}>
-            <div className="flex h-10 items-center gap-2 border-b border-border bg-muted/40 px-3">
-              <StageChip stage={stage} /><span className="text-[11px] font-semibold tabular-nums text-muted-foreground">{rows.length}</span>
-            </div>
-            <div className="divide-y divide-border">{rows.length ? rows.map(row) : <p className="px-4 py-3 text-xs text-muted-foreground">No projects in {label.toLowerCase()}.</p>}</div>
-          </section>;
-        })}</div>}
+      : <section className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
+            <h2 className="text-xs font-semibold">{stageFilter === "all" ? "All open projects" : stageLabel(stageFilter)}</h2>
+            <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">{filtered.length}</span>
+            <span className="ml-auto text-[11px] text-muted-foreground">Oldest first</span>
+          </div>
+          <div className="divide-y divide-border">{filtered.length ? filtered.map(row) : <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+            {stageFilter === "all" ? "No open projects match these filters." : `No open projects in ${stageLabel(stageFilter).toLowerCase()} match these filters.`}
+          </p>}</div>
+        </section>}
 
     {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
       {menuIds.length > 1 && <MenuLabel>{menuIds.length} selected</MenuLabel>}

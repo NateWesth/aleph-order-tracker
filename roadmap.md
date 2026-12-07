@@ -107,3 +107,4 @@
 - [ ] Run PO Tracker's live Zoho refresh with a staff session — this external Supabase environment cannot provide one
 - [x] Add Tilling after Spray painting and before Ready for collection; no existing projects or hours changed
 - [x] Redesign daily reports, staff alerts, client invitations, completed-order files and payout emails; desktop/phone previews checked without sending production email
+- [x] Add an all-open default fabrication list with pipeline-stage buttons and stage-specific filtering; five behaviour tests passed
