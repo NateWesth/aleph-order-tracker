@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Hammer, Plus, Printer, Trash2, Upload, FileText, Image as ImageIcon, CheckSquare, Square, Clock3, Package, Puzzle, Download, ExternalLink, RotateCcw } from "lucide-react";
+import { Hammer, Plus, Printer, Trash2, Upload, FileText, Image as ImageIcon, CheckSquare, Square, Clock3, Package, Puzzle, Download, ExternalLink, RotateCcw, CalendarDays, UserRound } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useLiveData } from "@/hooks/useLiveData";
@@ -41,7 +41,7 @@ function TypeChip({ type }: { type?: string }) {
 }
 
 function StageChip({ stage }: { stage: string }) {
-  return <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", STAGE_TONE[stage]?.split(" ").slice(1).join(" "))}>{stageLabel(stage)}</span>;
+  return <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", STAGE_TONE[stage]?.split(" ").slice(1).join(" "))}>{stageLabel(stage)}</span>;
 }
 
 function ContextMenu({ x, y, onClose, children }: { x: number; y: number; onClose: () => void; children: React.ReactNode }) {
@@ -150,6 +150,35 @@ export default function FabricationPage() {
     </button>;
   };
 
+  const card = (p: FabProject) => {
+    const late = isOverdue(p.due_date);
+    const isSelected = selected.has(p.id);
+    const currentStep = Math.max(0, stageIndex(p.stage));
+    const totalSteps = FABRICATION_STAGES.length - 1;
+    return <button key={p.id} type="button"
+      onClick={() => selectMode ? toggle(p.id) : setOpenId(p.id)}
+      onContextMenu={(event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY, id: p.id }); }}
+      className={cn("group relative flex min-w-0 flex-col overflow-hidden rounded-xl border border-border border-l-4 bg-card p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md", STAGE_TONE[p.stage]?.split(" ")[0], late && "border-l-destructive", isSelected && "border-primary bg-primary/[0.04]")}>
+      <div className="flex items-start gap-3">
+        {selectMode && (isSelected ? <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> : <Square className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />)}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-[10px] font-bold uppercase text-muted-foreground">{p.project_number || "FAB"}</span><TypeChip type={p.project_type} /><PriorityBadge priority={p.priority} /></div>
+          <h3 className="mt-2 break-words font-display text-base font-bold leading-tight">{p.name}</h3>
+          <p className="mt-1 truncate text-xs text-muted-foreground">{p.client_name || "No client assigned"}</p>
+        </div>
+        <StageChip stage={p.stage} />
+      </div>
+      <div className="mt-4">
+        <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold text-muted-foreground"><span>Pipeline progress</span><span>Step {currentStep + 1} of {totalSteps}</span></div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${((currentStep + 1) / totalSteps) * 100}%` }} /></div>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-3 border-t border-border/70 pt-3 text-[11px] text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5"><UserRound className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{memberLabel(team.find((member) => member.id === p.assigned_to))}</span></span>
+        <span className={cn("flex shrink-0 items-center gap-1.5 tabular-nums", late && "font-bold text-destructive")}><CalendarDays className="h-3.5 w-3.5" />{p.due_date ? `Due ${formatDate(p.due_date)}` : `Created ${formatDate(p.start_date)}`}</span>
+      </div>
+    </button>;
+  };
+
   const menuIds = menu ? targetIds(menu.id) : [];
 
   return <div className="space-y-4">
@@ -163,16 +192,18 @@ export default function FabricationPage() {
       <Button onClick={() => setCreating(true)}><Plus className="mr-1.5 h-4 w-4" />New project</Button>
     </WorkshopHeader>
 
-    <nav aria-label="Filter projects by fabrication stage" className="overflow-x-auto rounded-xl border border-border bg-card p-2">
-      <div className="flex w-max min-w-full gap-2">
-        {[{ id: "all", label: "All open" }, ...FABRICATION_STAGES.filter(([stage]) => stage !== "completed").map(([id, label]) => ({ id, label }))].map((stage) => {
+    <nav aria-label="Filter projects by fabrication stage" className="rounded-xl border border-border bg-card p-3 shadow-sm sm:p-4">
+      <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="font-display text-sm font-bold">Production pipeline</h2><p className="mt-0.5 text-xs text-muted-foreground">Choose a process to see its open projects.</p></div><span className="hidden text-[10px] font-semibold uppercase text-muted-foreground sm:block">{FABRICATION_STAGES.length - 1} stages</span></div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        {[{ id: "all", label: "All open" }, ...FABRICATION_STAGES.filter(([stage]) => stage !== "completed").map(([id, label]) => ({ id, label }))].map((stage, index) => {
           const selectedStage = tab === "active" && stageFilter === stage.id;
           const count = stage.id === "all" ? stageProjects.length : stageProjects.filter((project) => project.stage === stage.id).length;
           return <button key={stage.id} type="button" aria-pressed={selectedStage}
             onClick={() => { setTab("active"); setStageFilter(stage.id); setSelected(new Set()); }}
-            className={cn("flex items-center gap-2 whitespace-nowrap rounded-lg border px-3 py-2 text-xs font-semibold transition",
-              selectedStage ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground")}>
-            <span>{stage.label}</span>
+            className={cn("group flex min-h-16 items-center gap-2 rounded-lg border p-2.5 text-left transition",
+              selectedStage ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-border bg-background hover:border-primary/25 hover:bg-accent/50")}>
+            <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[10px] font-bold tabular-nums", selectedStage ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{stage.id === "all" ? <Package className="h-3.5 w-3.5" /> : String(index).padStart(2, "0")}</span>
+            <span className="min-w-0 flex-1 text-[11px] font-semibold leading-tight">{stage.label}</span>
             <span className={cn("rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums", selectedStage ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>{count}</span>
           </button>;
         })}
@@ -208,9 +239,9 @@ export default function FabricationPage() {
             <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">{filtered.length}</span>
             <span className="ml-auto text-[11px] text-muted-foreground">Oldest first</span>
           </div>
-          <div className="divide-y divide-border">{filtered.length ? filtered.map(row) : <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+          {filtered.length ? <div className="grid gap-3 p-3 md:grid-cols-2 2xl:grid-cols-3">{filtered.map(card)}</div> : <p className="px-4 py-10 text-center text-sm text-muted-foreground">
             {stageFilter === "all" ? "No open projects match these filters." : `No open projects in ${stageLabel(stageFilter).toLowerCase()} match these filters.`}
-          </p>}</div>
+          </p>}
         </section>}
 
     {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>

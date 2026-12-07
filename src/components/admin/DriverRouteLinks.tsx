@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Fuel, Navigation, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
-import { groupByParty, routeStopsFromParties, type PartyStop } from "@/lib/routeStops";
+import { groupByParty, routeDocumentForStop, routeStopsFromParties, type PartyStop } from "@/lib/routeStops";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,7 +28,7 @@ type Route = { id: string; name: string; route_date: string; status: string; dri
 type Edit = { id: string; name: string; route_date: string; driver_id: string; parties: PartyStop<VanStop>[]; updated_at: string; add: string };
 const pill = (on: boolean) => "rounded-full border px-2.5 py-1 text-xs font-semibold transition " + (on ? "border-logo-cyan bg-logo-cyan/15 text-logo-cyan" : "border-border text-muted-foreground hover:bg-accent");
 
-export default function DriverRouteLinks({ docs, open, onClose, members = [], onSaved, onOpenDoc }: { docs: DispatchDocument[]; open: boolean; onClose: () => void; members?: Member[]; onSaved?: () => void; onOpenDoc?: (doc: DispatchDocument) => void }) {
+export default function DriverRouteLinks({ docs, open, onClose, members = [], onSaved, onOpenDoc, initialTab = "stops" }: { docs: DispatchDocument[]; open: boolean; onClose: () => void; members?: Member[]; onSaved?: () => void; onOpenDoc?: (doc: DispatchDocument) => void; initialTab?: "stops" | "runs" }) {
   const [links, setLinks] = useState<{ source_id: string; area_id: string | null; address_override: string | null }[]>([]);
   const [areas, setAreas] = useState<Record<string, string>>({});
   const [routes, setRoutes] = useState<Route[]>([]);
@@ -37,7 +37,8 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
   const [when, setWhen] = useState<"today" | "all" | "custom">("all");
   const [day, setDay] = useState(sastToday());
   const [driver, setDriver] = useState("all");
-  const [tab, setTab] = useState<"stops" | "runs">("stops");
+  const [tab, setTab] = useState<"stops" | "runs">(initialTab);
+  const [loadError, setLoadError] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [van, setVan] = useState<PartyStop<VanStop>[] | null>(null);
   const [fleet, setFleet] = useState(false);
@@ -48,18 +49,25 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
+    setTab(initialTab);
+    setLoadError("");
     Promise.all([
       db.from("dispatch_area_links").select("source_id,area_id,address_override"),
       db.from("dispatch_areas").select("id,name").order("sort_order"),
       db.from("dispatch_routes").select("id,name,route_date,status,driver_id,stops,updated_at").not("status", "in", "(completed,cancelled)").order("route_date"),
       db.from("companies").select("name,phone").not("phone", "is", null),
     ]).then(([l, a, r, c]: any[]) => {
+      if (cancelled) return;
       setLinks(l.data || []);
       setAreas(Object.fromEntries((a.data || []).map((x: any) => [x.id, x.name])));
       setRoutes(r.data || []);
       setPhones(Object.fromEntries((c.data || []).map((x: any) => [String(x.name).toLowerCase().trim(), x.phone])));
-    });
-  }, [open, reload]);
+      const failure = [l, a, r, c].find((result) => result.error);
+      if (failure) setLoadError(failure.error.message || "Some route details could not be loaded.");
+    }).catch((error: any) => { if (!cancelled) setLoadError(error.message || "Could not load saved routes."); });
+    return () => { cancelled = true; };
+  }, [open, reload, initialTab]);
 
   const memberName = (id: string | null) => members.find((m) => m.id === id)?.full_name || (id ? "Team member" : "Unassigned");
   const addrOf = (doc: DispatchDocument) => {
@@ -92,7 +100,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
   };
 
   const runStops = (r: Route): VanStop[] => (r.stops || []).slice().sort((a, b) => a.sequence - b.sequence).map((s) => {
-    const doc = docs.find((d) => d.id === s.entityId);
+    const doc = routeDocumentForStop(docs, s);
     return doc ? toStop(doc) : null;
   }).filter(Boolean) as VanStop[];
 
@@ -191,6 +199,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
           {(["today", "all", "custom"] as const).map((k) => <button key={k} className={pill(when === k)} onClick={() => setWhen(k)}>{k === "today" ? "Today" : k === "all" ? "All planned" : "Pick date"}</button>)}
           {when === "custom" && <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="h-7 w-36 text-xs" />}
         </div>}
+        {loadError && <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"><AlertTriangle className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1">{loadError}</span><Button size="sm" variant="outline" onClick={() => setReload((value) => value + 1)}>Retry</Button></div>}
         <div className="max-h-[58vh] space-y-3 overflow-y-auto">
           {tab === "stops" && <>
             {!groups.length && <p className="text-sm text-muted-foreground">No planned stops match these filters.</p>}
@@ -222,7 +231,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
                   <p className="font-semibold">{r.name} <span className="text-xs text-muted-foreground">· {new Date(r.route_date).toLocaleDateString("en-ZA")} · {memberName(r.driver_id)} · {parties.length} stop{parties.length === 1 ? "" : "s"}</span></p>
                   <div className="flex gap-1.5">
                     <Button size="sm" variant="outline" onClick={() => startEdit(r)}><Pencil className="mr-1 h-4 w-4" />Edit</Button>
-                    {!!parties.length && <><Button size="sm" variant="outline" onClick={() => setVan(parties)}><Smartphone className="mr-1 h-4 w-4" />Van mode</Button>
+                    {!!parties.length && <><Button size="sm" onClick={() => setVan(parties)}><Navigation className="mr-1 h-4 w-4" />Open route</Button>
                     <RouteExportLinks addresses={parties.map(p => p.addr)} /></>}
                   </div>
                 </div>

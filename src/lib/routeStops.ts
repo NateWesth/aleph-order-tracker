@@ -20,6 +20,15 @@ export function groupByParty<T extends { doc: DispatchDocument; addr: string }>(
 }
 
 /** Rebuild a saved run's per-document stops from an ordered party list; documents in a party stay together. */
+export type SavedRouteStop = { entityId?: string; stopType?: string; type?: string; sequence?: number };
+
+/** New routes save dispatch document IDs; older routes saved their source order/PO ID. */
+export function routeDocumentForStop(docs: DispatchDocument[], stop: SavedRouteStop) {
+  const kind = stop.stopType || stop.type;
+  return docs.find((doc) => doc.id === stop.entityId)
+    || docs.find((doc) => doc.source_id === stop.entityId && (!kind || doc.kind === kind));
+}
+
 export function routeStopsFromParties(parties: { docs: { doc: DispatchDocument; addr: string }[] }[]) {
   let seq = 0;
   return parties.flatMap(p => p.docs.map(s => ({

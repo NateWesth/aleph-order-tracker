@@ -23,7 +23,7 @@ export default function SourceDispatchPlanner({docs,members,onClose,onSaved}:{do
   catch(e:any){setError(e.message+" If the connection failed, retry the same run.");}
   finally{setSaving(false);}
  };
- return <Dialog open onOpenChange={open=>{if(!open&&!saving)onClose();}}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Plan dispatch run</DialogTitle><DialogDescription>Choose clients and suppliers. Each stop includes all of its outstanding purchase orders and invoices; open Driver route afterwards to edit the saved run.</DialogDescription></DialogHeader>
+ return <Dialog open onOpenChange={open=>{if(!open&&!saving)onClose();}}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Plan dispatch run</DialogTitle><DialogDescription>Choose clients and suppliers. Each stop includes all of its outstanding purchase orders and invoices; use Saved routes afterwards to open or edit the run.</DialogDescription></DialogHeader>
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  <fieldset disabled={saving||!!attempt} className="min-w-0 space-y-3">
  <label className="block text-sm">Run name<Input value={name} onChange={e=>setName(e.target.value)}/></label>

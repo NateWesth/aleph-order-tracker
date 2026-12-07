@@ -108,3 +108,5 @@
 - [x] Add Tilling after Spray painting and before Ready for collection; no existing projects or hours changed
 - [x] Redesign daily reports, staff alerts, client invitations, completed-order files and payout emails; desktop/phone previews checked without sending production email
 - [x] Add an all-open default fabrication list with pipeline-stage buttons and stage-specific filtering; five behaviour tests passed
+- [x] Improve the fabrication pipeline navigator and open-project cards with progress, assignee and due-date details
+- [x] Add direct Saved routes access, explicit Open route/Edit actions, load-error recovery and legacy saved-stop ID resolution
