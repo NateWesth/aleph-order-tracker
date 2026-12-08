@@ -20,6 +20,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAutoSaveDraft } from "@/hooks/useAutoSaveDraft";
 import { isMiscellaneousItem } from "@/lib/itemDisplay";
+import { requiredByInfo, todayDateOnly } from "@/lib/requiredBy";
 
 interface OrderItem {
   id: string;
@@ -69,6 +70,7 @@ interface OrderFormProps {
     companyId: string;
     totalAmount: number;
     urgency: string;
+    requiredBy: string | null;
     items: OrderItem[];
     purchaseOrders: PurchaseOrderEntry[];
   }) => Promise<boolean>;
@@ -82,6 +84,7 @@ const OrderForm = ({ onSubmit, loading = false, templatePrefill }: OrderFormProp
   const [requestId,setRequestId]=useState<string>(()=>crypto.randomUUID());
   const [companyId, setCompanyId] = useState("");
   const [urgency, setUrgency] = useState("normal");
+  const [requiredBy, setRequiredBy] = useState("");
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderEntry[]>([]);
   const [items, setItems] = useState<OrderItem[]>([
     { id: crypto.randomUUID(), name: "", code: "", description: "", quantity: 1 },
@@ -106,6 +109,8 @@ const OrderForm = ({ onSubmit, loading = false, templatePrefill }: OrderFormProp
       if(draft.orderNumber)setOrderNumber(draft.orderNumber);
       setCompanyId(draft.companyId || "");
       setUrgency(draft.urgency || "normal");
+      // A restored date that has since passed is dropped rather than silently saved as overdue.
+      if (draft.requiredBy && draft.requiredBy >= todayDateOnly()) setRequiredBy(draft.requiredBy);
       if (draft.items?.length > 0) setItems(draft.items.map((item: OrderItem) => ({ ...item, description: item.description || "" })));
       if (draft.purchaseOrders?.length > 0) setPurchaseOrders(draft.purchaseOrders);
       setDraftRestored(true);
@@ -132,11 +137,11 @@ const OrderForm = ({ onSubmit, loading = false, templatePrefill }: OrderFormProp
   // Auto-save draft on field changes
   useEffect(() => {
     if (!initialized.current) return;
-    const hasContent = companyId || urgency !== "normal" || items.some(i => i.name.trim()) || purchaseOrders.length > 0;
+    const hasContent = companyId || urgency !== "normal" || requiredBy || items.some(i => i.name.trim()) || purchaseOrders.length > 0;
     if (hasContent) {
-      saveDraft({ requestId, orderNumber, companyId, urgency, items, purchaseOrders });
+      saveDraft({ requestId, orderNumber, companyId, urgency, requiredBy, items, purchaseOrders });
     }
-  }, [requestId, orderNumber, companyId, urgency, items, purchaseOrders, saveDraft]);
+  }, [requestId, orderNumber, companyId, urgency, requiredBy, items, purchaseOrders, saveDraft]);
 
   useEffect(() => {
     setOrderNumber(current=>current||generateOrderNumber());
@@ -288,6 +293,10 @@ const OrderForm = ({ onSubmit, loading = false, templatePrefill }: OrderFormProp
       return;
     }
 
+    if (requiredBy && requiredBy < todayDateOnly()) {
+      return;
+    }
+
     if (!companyId) {
       return;
     }
@@ -303,6 +312,7 @@ const OrderForm = ({ onSubmit, loading = false, templatePrefill }: OrderFormProp
       companyId,
       totalAmount: 0,
       urgency,
+      requiredBy: requiredBy || null,
       items: validItems,
       purchaseOrders: validPurchaseOrders,
     });
@@ -389,6 +399,52 @@ const OrderForm = ({ onSubmit, loading = false, templatePrefill }: OrderFormProp
             <SelectItem value="urgent">Urgent</SelectItem>
           </SelectContent>
         </Select>
+      </div>
+
+      {/* Required-by date */}
+      <div className="space-y-2">
+        <Label htmlFor="required-by">Required by <span className="font-normal text-muted-foreground">(optional)</span></Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="required-by"
+            type="date"
+            min={todayDateOnly()}
+            value={requiredBy}
+            onChange={(e) => setRequiredBy(e.target.value)}
+            className="w-[11rem]"
+          />
+          {[
+            { label: "Today", days: 0 },
+            { label: "Tomorrow", days: 1 },
+            { label: "In 3 days", days: 3 },
+            { label: "Next week", days: 7 },
+          ].map((preset) => (
+            <Button
+              key={preset.label}
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              onClick={() => {
+                const d = new Date();
+                d.setDate(d.getDate() + preset.days);
+                setRequiredBy(todayDateOnly(d));
+              }}
+            >
+              {preset.label}
+            </Button>
+          ))}
+          {requiredBy && (
+            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setRequiredBy("")}>
+              Clear
+            </Button>
+          )}
+        </div>
+        {requiredBy && requiredBy < todayDateOnly() ? (
+          <p className="text-xs text-destructive">That date has already passed — pick today or later.</p>
+        ) : requiredBy ? (
+          <p className="text-xs text-muted-foreground">{requiredByInfo(requiredBy).label}. The board and overdue alerts will track this date.</p>
+        ) : null}
       </div>
 
       {/* Supplier Purchase Orders (Optional) */}
