@@ -42,6 +42,7 @@ import { readRowsByIds } from "@/lib/readRowsByIds";
 import { isActiveOrder, isFullyCompleted, orderItemBuckets } from "@/lib/orderLifecycle";
 import { selectAllOrderIds } from "@/lib/orderBulkActions";
 import { getItemDisplayName, getItemSecondaryDescription } from "@/lib/itemDisplay";
+import { compareRequiredBy, requiredByInfo } from "@/lib/requiredBy";
 
 interface OrdersPageProps {
   isAdmin?: boolean;
@@ -82,6 +83,7 @@ interface Order {
   user_id: string | null;
   created_at: string | null;
   completed_date?: string | null;
+  required_by?: string | null;
   companyName?: string;
   creatorName?: string;
   items?: OrderItem[];
@@ -233,6 +235,7 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
   const [syncingOrders, setSyncingOrders] = useState(false);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>("all");
   const [activeFilter, setActiveFilter] = useState<OrderFilter | null>(null);
+  const [dueFilter, setDueFilter] = useState<"all" | "overdue" | "week">("all");
   const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
 
   /*
@@ -356,7 +359,7 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
     const generation = ++orderReadGeneration.current;
     try {
       const saved = await readAllRows<any>((from, to) => supabase.from("orders")
-        .select("id, order_number, description, status, urgency, company_id, user_id, created_at, supplier_id, purchase_order_number, completed_date")
+        .select("id, order_number, description, status, urgency, company_id, user_id, created_at, supplier_id, purchase_order_number, completed_date, required_by")
         .is('completed_date', null).or("status.is.null,status.not.in.(delivered,completed,cancelled,canceled)").order("created_at", { ascending: false }).order("id").range(from, to));
       const data = saved.filter(isActiveOrder);
 
@@ -588,14 +591,14 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
   }, []);
 
   const handleCreateOrder = async (orderData: {
-    requestId:string; orderNumber:string; companyId:string; totalAmount:number; urgency:string;
+    requestId:string; orderNumber:string; companyId:string; totalAmount:number; urgency:string; requiredBy?:string|null;
     items:any[];purchaseOrders:any[];
   }):Promise<boolean> => {
     if(!user?.id||submitting)return false;
     setSubmitting(true);
     try{
       const {error}=await (supabase as any).rpc("create_order_draft_safe",{
-        p_request_id:orderData.requestId,p_order:{order_number:orderData.orderNumber,company_id:orderData.companyId,urgency:orderData.urgency},
+        p_request_id:orderData.requestId,p_order:{order_number:orderData.orderNumber,company_id:orderData.companyId,urgency:orderData.urgency,...(orderData.requiredBy?{required_by:orderData.requiredBy}:{})},
         p_items:orderData.items,p_purchase_orders:orderData.purchaseOrders
       });
       if(error)throw new Error(error.message);
@@ -838,9 +841,28 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
         }
       }
 
-      return matchesCompany && matchesSearch && matchesUrgency && matchesDate;
+      let matchesDue = true;
+
+      if (dueFilter !== "all") {
+        const due = requiredByInfo(order.required_by);
+        matchesDue = dueFilter === "overdue" ? due.state === "overdue" : due.days !== null && due.days <= 7;
+      }
+
+      return matchesCompany && matchesSearch && matchesUrgency && matchesDate && matchesDue;
     });
-  }, [orders, selectedCompanyId, searchTerm, activeFilter]);
+  }, [orders, selectedCompanyId, searchTerm, activeFilter, dueFilter]);
+
+  // Counts for the due-date quick filters (independent of the filter itself).
+  const dueCounts = useMemo(() => {
+    let overdue = 0;
+    let week = 0;
+    for (const order of orders) {
+      const due = requiredByInfo(order.required_by);
+      if (due.state === "overdue") overdue++;
+      if (due.days !== null && due.days <= 7) week++;
+    }
+    return { overdue, week };
+  }, [orders]);
 
   const urgencyPriority: Record<string, number> = useMemo(
     () => ({
@@ -862,6 +884,10 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
         if (urgencyA !== urgencyB) {
           return urgencyA - urgencyB;
         }
+
+        // Within the same urgency, the order promised soonest comes first.
+        const dueOrder = compareRequiredBy(a.required_by, b.required_by);
+        if (dueOrder !== 0) return dueOrder;
 
         const dateA = new Date(a.created_at || 0).getTime();
 
@@ -991,6 +1017,28 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
 
             <div className="flex flex-wrap items-center justify-start gap-1.5 lg:justify-end">
               <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={!filteredOrders.length} onClick={() => setSelectedOrderIds(selectAllOrderIds(filteredOrders))}><CheckSquare className="h-3.5 w-3.5"/>Select all ({filteredOrders.length})</Button>
+              {(dueCounts.overdue > 0 || dueCounts.week > 0 || dueFilter !== "all") && (
+                <div className="flex items-center gap-1" role="group" aria-label="Filter by required-by date">
+                  <Button
+                    size="sm"
+                    variant={dueFilter === "overdue" ? "destructive" : "outline"}
+                    className="h-7 gap-1 px-2 text-xs"
+                    onClick={() => setDueFilter((f) => (f === "overdue" ? "all" : "overdue"))}
+                    title="Orders past their required-by date"
+                  >
+                    Past due <span className="font-black">{dueCounts.overdue}</span>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={dueFilter === "week" ? "default" : "outline"}
+                    className="h-7 gap-1 px-2 text-xs"
+                    onClick={() => setDueFilter((f) => (f === "week" ? "all" : "week"))}
+                    title="Orders due within 7 days, including any past due"
+                  >
+                    Due ≤7d <span className="font-black">{dueCounts.week}</span>
+                  </Button>
+                </div>
+              )}
               <OverdueAlerts />
 
               <SavedFiltersBar
@@ -1176,3 +1224,4 @@ export default function OrdersPage({ isAdmin = false, searchTerm = "" }: OrdersP
     </>
   );
 }
+
