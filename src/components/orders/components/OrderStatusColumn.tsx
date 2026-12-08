@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Trash2, ArrowRight, Package, ChevronDown, Undo2, MessageCircle, MoreHorizontal, Eye, CheckSquare, Users, CalendarDays } from "lucide-react";
+import { requiredByInfo, formatRequiredBy } from "@/lib/requiredBy";
 
 import {
   AlertDialog,
@@ -51,6 +52,7 @@ interface Order {
   company_id: string | null;
   user_id: string | null;
   created_at: string | null;
+  required_by?: string | null;
   companyName?: string;
   creatorName?: string;
   items?: OrderItem[];
@@ -507,6 +509,23 @@ function OrderStatusColumn({
                     Created {new Date(order.created_at).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" })}
                   </span>
                 )}
+                {order.required_by && (() => {
+                  const due = requiredByInfo(order.required_by);
+                  const tone =
+                    due.state === "overdue" ? "bg-destructive/10 text-destructive"
+                    : due.state === "today" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    : due.state === "soon" ? "bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    : "bg-muted text-muted-foreground";
+                  return (
+                    <span
+                      title={`Required by ${formatRequiredBy(order.required_by)}`}
+                      className={`mt-1 inline-flex w-fit items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${tone}`}
+                    >
+                      <CalendarDays className="h-2.5 w-2.5 shrink-0" />
+                      {due.label} · {formatRequiredBy(order.required_by)}
+                    </span>
+                  );
+                })()}
               </div>
               {getUrgencyBadge(order.urgency)}
             </div>
