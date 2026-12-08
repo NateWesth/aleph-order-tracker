@@ -27,6 +27,7 @@ import OrderActivityTimeline from "./OrderActivityTimeline";
 import PurchaseOrdersPanel from "./PurchaseOrdersPanel";
 import OrderJourneyPanel from "./OrderJourneyPanel";
 import OrderItemComments from "./OrderItemComments";
+import RequiredByEditor from "./RequiredByEditor";
 
 interface Supplier {
   id: string;
@@ -480,6 +481,15 @@ export default function OrderDetailsDialog({
               <Badge className={getUrgencyColor(order.urgency)}>
                 {order.urgency || 'normal'}
               </Badge>
+            </div>
+            <div>
+              <p className="text-sm text-muted-foreground">Required by</p>
+              <RequiredByEditor
+                orderId={order.id}
+                value={order.required_by}
+                disabled={Boolean(order.completed_date) || ['completed', 'delivered', 'cancelled', 'canceled'].includes((order.status || '').toLowerCase())}
+                onSaved={() => onSave?.()}
+              />
             </div>
           </div>
 
