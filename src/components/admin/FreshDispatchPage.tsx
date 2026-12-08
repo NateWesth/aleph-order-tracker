@@ -27,7 +27,8 @@ export default function FreshDispatchPage(){
  const [mode,setMode]=useState<"collection"|"delivery">("collection"),[history,setHistory]=useState(false),[query,setQuery]=useState(""),[mine,setMine]=useState(false),[activeLane,setActiveLane]=useState<string|null>(null);
  const [loading,setLoading]=useState(true),[error,setError]=useState(""),[syncing,setSyncing]=useState(false),[progress,setProgress]=useState("");
  const [selected,setSelected]=useState<DispatchDocument|null>(null);
- const [planner,setPlanner]=useState(false),[routeOpen,setRouteOpen]=useState<"stops"|"runs"|null>(null);
+ const [planner,setPlanner]=useState(false),[routeOpen,setRouteOpen]=useState<"stops"|"runs"|null>(null),[editRouteId,setEditRouteId]=useState<string|null>(null);
+ useEffect(()=>{const go=(id:string|null)=>{if(!id)return;sessionStorage.removeItem("aleph:edit-route");setEditRouteId(id);setRouteOpen("runs");};go(sessionStorage.getItem("aleph:edit-route"));const h=(e:Event)=>go((e as CustomEvent).detail);window.addEventListener("aleph:edit-route",h);return()=>window.removeEventListener("aleph:edit-route",h);},[]);
  const isMobile=useIsMobile();
  const [mobileLane,setMobileLane]=useState<string>("pending");
  const [menu,setMenu]=useState<{doc:DispatchDocument;x:number;y:number}|null>(null);
@@ -196,7 +197,7 @@ export default function FreshDispatchPage(){
      <div className={"min-h-0 flex-1 space-y-3 p-3 sm:min-h-[420px] "+(selected?"max-h-[70vh] overflow-y-auto":"overflow-visible")}>{lane.docs.length?lane.docs.map(doc=><DispatchCard key={doc.id} doc={doc} unread={hasUnread(commentsSeen,doc.kind+":"+doc.id,commentCounts[doc.kind+":"+doc.id]||0)} memberName={memberName} onOpen={cardOpen(doc)} onRouteComplete={()=>void runBulk([doc],finishRoute,routeConfirm)} busy={bulkBusy} selectMode={selectMode} picked={picked.has(doc.id)} onContextMenu={(x,y)=>openMenu(doc,x,y)}/>):<div className="grid min-h-56 place-items-center rounded-3xl border border-dashed border-border/60 bg-muted/20 p-6 text-center"><div><CheckCircle2 className="mx-auto h-7 w-7 text-success opacity-60"/><p className="mt-3 text-xs font-bold">Lane clear</p><p className="mt-1 text-[10px] text-muted-foreground">New work appears here live.</p></div></div>}</div>
     </section>})}</div></>}
   {selected&&<DispatchDocumentDialog key={selected.id} doc={selected} members={members} onClose={()=>setSelected(null)} onSaved={async()=>{await load();}}/>}
-  <DriverRouteLinks docs={docs} members={members} onSaved={()=>void load()} open={routeOpen!==null} initialTab={routeOpen||"stops"} onClose={()=>setRouteOpen(null)} onOpenDoc={doc=>{setRouteOpen(null);setSelected(doc);}}/>
+  <DriverRouteLinks docs={docs} members={members} onSaved={()=>void load()} open={routeOpen!==null} initialTab={routeOpen||"stops"} editRouteId={editRouteId} onClose={()=>{setRouteOpen(null);setEditRouteId(null);}} onOpenDoc={doc=>{setRouteOpen(null);setSelected(doc);}}/>
   {planner&&<SourceDispatchPlanner docs={docs} members={members} onClose={()=>setPlanner(false)} onSaved={load}/>}
   {menu&&<MenuPortal><div className="fixed inset-0 z-[90]" onMouseDown={()=>setMenu(null)} onContextMenu={(e)=>{e.preventDefault();setMenu(null);}}>
    <div ref={menuPosition.ref} role="menu" aria-label={"Actions for "+menu.doc.reference} className="fixed z-[91] max-h-[calc(100dvh-16px)] w-60 max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-xl" style={menuPosition.style} onMouseDown={(e)=>e.stopPropagation()}>
