@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlertTriangle, Clock } from "lucide-react";
 import { differenceInDays, format } from "date-fns";
 import { useLiveData } from "@/hooks/useLiveData";
+import { requiredByInfo } from "@/lib/requiredBy";
 
 interface OverdueOrder {
   id: string;
@@ -16,6 +17,9 @@ interface OverdueOrder {
   created_at: string;
   companyName: string;
   daysOpen: number;
+  /** Set when the order has a required-by date; overdue is then judged against that date. */
+  requiredBy: string | null;
+  daysLate: number | null;
 }
 
 // Threshold in days based on urgency
@@ -33,8 +37,9 @@ export default function OverdueAlerts() {
   const fetchOverdue = async () => {
       const { data: orders } = await supabase
         .from("orders")
-        .select("id, order_number, status, urgency, created_at, companies(name)")
-        .not("status", "in", '("completed","delivered")')
+        .select("id, order_number, status, urgency, created_at, required_by, companies(name)")
+        .is("completed_date", null)
+        .not("status", "in", '("completed","delivered","cancelled","canceled")')
         .order("created_at", { ascending: true });
 
       if (!orders) return;
@@ -44,6 +49,9 @@ export default function OverdueAlerts() {
         .map(o => {
           const daysOpen = differenceInDays(now, new Date(o.created_at!));
           const threshold = THRESHOLDS[o.urgency || "normal"] || 14;
+          // A promised date beats the age guess: judged by the date when there is one.
+          const due = requiredByInfo((o as any).required_by);
+          const hasDate = due.state !== "none";
           return {
             id: o.id,
             order_number: o.order_number,
@@ -52,11 +60,13 @@ export default function OverdueAlerts() {
             created_at: o.created_at!,
             companyName: (o.companies as any)?.name || "Unknown",
             daysOpen,
-            isOverdue: daysOpen > threshold,
+            requiredBy: ((o as any).required_by as string | null) ?? null,
+            daysLate: hasDate && due.days !== null && due.days < 0 ? -due.days : null,
+            isOverdue: hasDate ? due.state === "overdue" : daysOpen > threshold,
           };
         })
         .filter(o => o.isOverdue)
-        .sort((a, b) => b.daysOpen - a.daysOpen);
+        .sort((a, b) => (b.daysLate ?? -1) - (a.daysLate ?? -1) || b.daysOpen - a.daysOpen);
 
       setOverdueOrders(overdue);
   };
@@ -110,10 +120,10 @@ export default function OverdueAlerts() {
                 <div className="text-right shrink-0 ml-3">
                   <div className="flex items-center gap-1 text-red-500">
                     <Clock className="h-3.5 w-3.5" />
-                    <span className="text-sm font-bold">{order.daysOpen}d</span>
+                    <span className="text-sm font-bold">{order.daysLate !== null ? `${order.daysLate}d late` : `${order.daysOpen}d`}</span>
                   </div>
                   <p className="text-xs text-muted-foreground mt-1">
-                    {format(new Date(order.created_at), "dd MMM")}
+                    {order.requiredBy ? `due ${format(new Date(`${order.requiredBy.slice(0, 10)}T00:00:00`), "dd MMM")}` : format(new Date(order.created_at), "dd MMM")}
                   </p>
                 </div>
               </div>
@@ -124,3 +134,4 @@ export default function OverdueAlerts() {
     </Dialog>
   );
 }
+
