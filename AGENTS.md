@@ -31,3 +31,5 @@
 - Order lifecycle uses terminal status/date and counters across views, reports and Zoho; _shared/order-data.ts mirrors frontend guards. Completion archives without driver receipts; routing/imports skip closed orders. Why: active work and History must agree.
 - My Work reads paginated actual assignments and scoped timed cover, with per-category errors and no list truncation. Why: staff must see their entire workload.
 - Buying coverage pools POs once and blocks unsafe ordering; buying-sheet-refresh tracks paginated scheduled scans in buying_sync_state with secret-only continuations. Why: supply and freshness must be verified.
+
+- Saved-route status writes use revision checks and returned-status verification; completed routes leave all active lists without changing document quantities. Why: finishing a run must not invent deliveries or report denied writes as success.

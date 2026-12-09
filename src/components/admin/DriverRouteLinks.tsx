@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, ChevronRight, Fuel, Navigation, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
-import { groupByParty, routeDocumentForStop, routeStopsFromParties, type PartyStop } from "@/lib/routeStops";
+import { groupByParty, isOpenRoute, saveRouteStatus, routeDocumentForStop, routeStopsFromParties, type PartyStop } from "@/lib/routeStops";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -128,17 +128,15 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
     </li>;
   };
 
-  const completeRoute = async (r: Route, auto = false) => {
-    const { error } = await db.from("dispatch_routes").update({ status: "completed" }).eq("id", r.id).not("status", "in", "(completed,cancelled)");
-    if (error) { if (!auto) toast({ title: "Route not completed", description: error.message, variant: "destructive" }); return; }
-    setRoutes(rs => rs.filter(x => x.id !== r.id)); if (edit?.id === r.id) setEdit(null);
-    if (!auto) toast({ title: "Route completed", description: `${r.name} is done and removed from saved routes.` });
+  const completeRoute = async (r: Route) => {
+    setSaving(true);
+    try {
+      await saveRouteStatus(db, r, "completed");
+      setRoutes(rs => rs.filter(x => x.id !== r.id)); if (edit?.id === r.id) setEdit(null);
+      toast({ title: "Route completed", description: `${r.name} is done and removed from saved routes.` }); onSaved?.();
+    } catch (error) { toast({ title: "Route not completed", description: (error as Error).message, variant: "destructive" }); }
+    finally { setSaving(false); }
   };
-  // A route whose every stop is finished is done: complete it so it leaves every list.
-  useEffect(() => {
-    if (!open || !docs.length) return;
-    for (const r of routes) if ((r.stops || []).length && !runStops(r).some(s => isActiveDispatch(s.doc))) void completeRoute(r, true);
-  }, [open, routes, docs]);
   const editTarget = useMemo(() => routes.find(r => r.id === editRouteId), [routes, editRouteId]);
   useEffect(() => { if (open && editTarget && edit?.id !== editTarget.id) { setTab("runs"); startEdit(editTarget); } }, [open, editTarget?.id]);
   const startEdit = (r: Route) => setEdit({ id: r.id, name: r.name, route_date: r.route_date.slice(0, 10), driver_id: r.driver_id || "none", updated_at: r.updated_at, add: "", parties: groupByParty(runStops(r)) });
@@ -185,9 +183,9 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
       </select>
       <Button size="sm" variant="outline" onClick={addParty} disabled={!edit.add}><Plus className="mr-1 h-4 w-4" />Add</Button>
     </div>
-    <div className="flex justify-end gap-2"><Button size="sm" variant="outline" className="mr-auto" onClick={() => void completeRoute(r)}>Complete route</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button><Button size="sm" onClick={() => void saveEdit()} disabled={saving}>{saving ? "Saving…" : "Save route"}</Button></div>
+    <div className="flex justify-end gap-2"><Button size="sm" variant="outline" className="mr-auto" disabled={saving} onClick={() => void completeRoute(r)}>Complete route</Button><Button size="sm" variant="ghost" onClick={() => setEdit(null)}>Cancel</Button><Button size="sm" onClick={() => void saveEdit()} disabled={saving}>{saving ? "Saving…" : "Save route"}</Button></div>
   </section>;
-  const visibleRuns = routes.filter((r) => driver === "all" || (driver === "none" ? !r.driver_id : r.driver_id === driver));
+  const visibleRuns = routes.filter((r) => isOpenRoute(r) && (driver === "all" || (driver === "none" ? !r.driver_id : r.driver_id === driver)));
 
   return <>
     <Dialog open={open && !van && !fleet} onOpenChange={(o) => !o && onClose()}>
@@ -244,7 +242,7 @@ export default function DriverRouteLinks({ docs, open, onClose, members = [], on
                   <p className="font-semibold">{r.name} <span className="text-xs text-muted-foreground">· {new Date(r.route_date).toLocaleDateString("en-ZA")} · {memberName(r.driver_id)} · {parties.length} stop{parties.length === 1 ? "" : "s"}</span></p>
                   <div className="flex gap-1.5">
                     <Button size="sm" variant="outline" onClick={() => startEdit(r)}><Pencil className="mr-1 h-4 w-4" />Edit</Button>
-                    <Button size="sm" variant="outline" onClick={() => void completeRoute(r)}>Complete</Button>
+                    <Button size="sm" variant="outline" disabled={saving} onClick={() => void completeRoute(r)}>Complete</Button>
                     {!!parties.length && <><Button size="sm" onClick={() => setVan(parties)}><Navigation className="mr-1 h-4 w-4" />Open route</Button>
                     <RouteExportLinks addresses={parties.map(p => p.addr)} /></>}
                   </div>

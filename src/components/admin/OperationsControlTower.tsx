@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useLiveData } from "@/hooks/useLiveData";
+import { isOpenRoute, saveRouteStatus } from "@/lib/routeStops";
 import { isActiveOrder } from "@/lib/orderLifecycle";
 import { readAllRows } from "@/lib/readAllRows";
 import { readRowsByIds } from "@/lib/readRowsByIds";
@@ -21,7 +22,7 @@ type TowerTab = "overview" | "routes" | "team" | "map" | "exceptions" | "reconci
 type Severity = "critical" | "high" | "medium" | "low";
 type ExceptionStatus = "open" | "investigating" | "blocked" | "resolved";
 interface TeamMember { id: string; full_name: string | null; email: string | null; }
-interface RouteRun { id: string; name: string; route_date: string; status: string; driver_id: string | null; stops: unknown; total_stops: number; completed_stops: number; map_url: string | null; notes: string | null; created_at: string; }
+interface RouteRun { id: string; name: string; route_date: string; status: string; driver_id: string | null; stops: unknown; total_stops: number; completed_stops: number; map_url: string | null; notes: string | null; created_at: string; updated_at: string; }
 interface OperationsException { id: string; entity_type: string; entity_id: string | null; order_id: string | null; category: string; severity: Severity; status: ExceptionStatus; title: string; description: string | null; assigned_to: string | null; due_at: string | null; resolution: string | null; created_at: string; }
 interface TimelineEvent { id: string; entity_type: string; entity_id: string; event_type: string; title: string; description: string | null; actor_id: string | null; occurred_at: string; }
 interface ActivityEvent { id: string; order_id: string; activity_type: string; title: string; description: string | null; user_id: string | null; created_at: string; }
@@ -146,7 +147,7 @@ export default function OperationsControlTower() {
   const activeRoutes = useMemo(() => {
     const yesterday = new Date(); yesterday.setHours(0,0,0,0); yesterday.setDate(yesterday.getDate() - 1);
     return routes.filter((route) => {
-      if (["completed", "cancelled"].includes(route.status)) return false;
+      if (!isOpenRoute(route)) return false;
       if (route.status === "in_progress") return true;
       const routeDate = new Date(`${route.route_date}T12:00:00`);
       return !Number.isNaN(routeDate.getTime()) && routeDate >= yesterday;
@@ -168,7 +169,14 @@ export default function OperationsControlTower() {
     setTitle(""); setDescription(""); setEntityId(""); setDueAt(""); setComposerOpen(false); toast({ title: "Exception is now live" }); void fetchData(true);
   };
   const updateException = async (item: OperationsException, patch: Partial<OperationsException>) => { setExceptions((current) => current.map((candidate) => candidate.id === item.id ? { ...candidate, ...patch } : candidate)); const { error } = await supabase.from("operations_exceptions").update(patch as any).eq("id", item.id); if (error) { toast({ title: "Exception update failed", description: error.message, variant: "destructive" }); void fetchData(true); } };
-  const updateRoute = async (route: RouteRun, status: string) => { if (status === "completed") toast({ title: "Route completed", description: `${route.name} is done and removed from routes.` }); setRoutes((current) => current.map((candidate) => candidate.id === route.id ? { ...candidate, status } : candidate)); const { error } = await supabase.from("dispatch_routes").update({ status }).eq("id", route.id); if (error) { toast({ title: "Route update failed", description: error.message, variant: "destructive" }); void fetchData(true); } };
+  const updateRoute = async (route: RouteRun, status: string) => {
+    try {
+      await saveRouteStatus(supabase, route, status);
+      setRoutes(current => current.map(r => r.id === route.id ? { ...r, status } : r));
+      if (status === "completed") toast({ title: "Route completed", description: `${route.name} is done and removed from routes.` });
+      void fetchData(true);
+    } catch (error) { toast({ title: "Route update failed", description: (error as Error).message, variant: "destructive" }); void fetchData(true); }
+  };
   const raiseIssue = async (issue: ReconciliationIssue) => { if (!user) return; if (exceptions.some((item) => item.status !== "resolved" && item.entity_id === issue.id && item.category === "quantity_mismatch")) { toast({ title: "This mismatch is already being tracked" }); return; } const { error } = await supabase.from("operations_exceptions").insert({ entity_type: "order", entity_id: issue.id, order_id: issue.orderId, category: "quantity_mismatch", severity: issue.severity, title: `${issue.orderNumber}: ${issue.kind}`, description: `${issue.itemName} — ${issue.detail}`, created_by: user.id } as any); if (error) toast({ title: "Could not create exception", description: error.message, variant: "destructive" }); else toast({ title: "Mismatch added to the exception queue" }); };
   const saveView = async () => { if (!user || savedViewName.trim().length < 2) return; const configuration: SavedConfiguration = { tab, status: statusFilter, severity: severityFilter, search }; const { error } = await supabase.from("operational_saved_views").upsert({ user_id: user.id, workspace: "control-tower", name: savedViewName.trim(), configuration: configuration as any }, { onConflict: "user_id,workspace,name" }); if (error) toast({ title: "View could not be saved", description: error.message, variant: "destructive" }); else { setSavedViewName(""); toast({ title: "Personal view saved" }); void fetchData(true); } };
   const applyView = (view: SavedView) => { const config = (view.configuration || {}) as SavedConfiguration; if (config.tab) setTab(config.tab); setStatusFilter(config.status || "active"); setSeverityFilter(config.severity || "all"); setSearch(config.search || ""); };

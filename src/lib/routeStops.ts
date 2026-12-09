@@ -36,3 +36,12 @@ export function routeStopsFromParties(parties: { docs: { doc: DispatchDocument; 
     label: s.doc.contact_name, address: s.addr, completed: false,
   })));
 }
+
+/** Closing a saved run does not fabricate receipts or modify its documents. */
+export const isOpenRoute = (route: { status: string }) => !["completed", "cancelled"].includes(route.status);
+export async function saveRouteStatus(db: any, route: { id: string; updated_at: string }, status: string) {
+  const { data, error } = await db.from("dispatch_routes").update({ status })
+    .eq("id", route.id).eq("updated_at", route.updated_at).select("id,status");
+  if (error) throw new Error(error.message);
+  if (!data?.some((r: any) => r.id === route.id && r.status === status)) throw new Error("Route changed or could not be saved. Refresh and try again.");
+}

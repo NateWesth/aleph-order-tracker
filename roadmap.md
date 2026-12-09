@@ -110,3 +110,5 @@
 - [x] Add an all-open default fabrication list with pipeline-stage buttons and stage-specific filtering; five behaviour tests passed
 - [x] Improve the fabrication pipeline navigator and open-project cards with progress, assignee and due-date details
 - [x] Add direct Saved routes access, explicit Open route/Edit actions, load-error recovery and legacy saved-stop ID resolution
+
+- [x] Add direct route-card Edit/Complete actions; hide completed routes and verify status saves without changing receipts
