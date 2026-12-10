@@ -1,5 +1,8 @@
 # Roadmap
 
+- [x] Measure Supabase record and file sizes before considering history deletion: approximately 102 MB records and 170 MB files
+- [ ] Reduce the affected Supabase usage without disrupting the app — awaiting identification of the capped usage figure; hold history deletion until needed and dependencies/recovery are checked
+
 - [x] Refresh Buying Sheet stock, open POs and invoices at 07:00, 12:00 and 17:00 SAST; live run completed 24 Nov 12:05 SAST
 
 - [x] Sweep alternate order views, portal, operational counts/intelligence, Zoho imports and daily reports; preserve settled records; 60 tests and desktop/phone controlled checks passed
