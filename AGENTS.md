@@ -32,4 +32,4 @@
 - My Work reads paginated actual assignments and scoped timed cover, with per-category errors and no list truncation. Why: staff must see their entire workload.
 - Buying coverage pools POs once and blocks unsafe ordering; buying-sheet-refresh tracks paginated scheduled scans in buying_sync_state with secret-only continuations. Why: supply and freshness must be verified.
 
-- Saved-route status writes use revision checks and returned-status verification; completed routes leave all active lists without changing document quantities. Why: finishing a run must not invent deliveries or report denied writes as success.
+- Verify revision and returned status on saved-route writes; hide completed runs without changing document quantities. Why: no false success or invented receipts.
