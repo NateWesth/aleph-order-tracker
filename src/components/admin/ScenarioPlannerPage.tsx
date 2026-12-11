@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLiveData } from "@/hooks/useLiveData";
 import { readAllRows } from "@/lib/readAllRows";
+import { createSavedSnapshotReader, PO_SNAPSHOT_ID } from "@/lib/savedSnapshot";
 import { parsePOCache, openPO, vendorKey, sastToday, simulateSupplierDelay, type ScenarioOrder, type ScenarioLink } from "@/lib/scenarioPlanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 export default function ScenarioPlannerPage({ onNavigate }: { onNavigate: (view: string) => void }) {
   const { user } = useAuth();
+  const readPOSnapshot = useMemo(() => createSavedSnapshotReader<unknown>("po_tracking_cache", PO_SNAPSHOT_ID), [user?.id]);
   const [vendor, setVendor] = useState("");
   const [delayDays, setDelayDays] = useState(7);
   const [handlingDays, setHandlingDays] = useState(0);
@@ -29,8 +31,7 @@ export default function ScenarioPlannerPage({ onNavigate }: { onNavigate: (view:
     enabled: !!user?.id,
     queryFn: async ({ signal }) => {
       const [cache, orders, links, collectionStates] = await Promise.all([
-        supabase.from("po_tracking_cache").select("payload,fetched_at")
-          .eq("id", "00000000-0000-0000-0000-000000000003").abortSignal(signal).maybeSingle(),
+        readPOSnapshot(signal),
         readAllRows((from, to) => supabase.from("orders")
           .select("id,order_number,status,completed_date,company_id,urgency,fulfillment_scheduled_for,companies(name)")
           .is("completed_date", null).order("id").range(from, to).abortSignal(signal), signal),
@@ -39,14 +40,13 @@ export default function ScenarioPlannerPage({ onNavigate }: { onNavigate: (view:
         readAllRows((from, to) => supabase.from("po_collection_state")
           .select("purchase_order_id,status,completed_at").order("purchase_order_id").range(from,to).abortSignal(signal), signal),
       ]);
-      if (cache.error) throw new Error(cache.error.message);
-      if (!cache.data) throw new Error("No PO snapshot is available yet. Open PO Tracking to check the source.");
+      if (!cache) throw new Error("No PO snapshot is available yet. Open PO Tracking to check the source.");
       const collected = new Set(collectionStates.filter(state => state.status === "collected" || !!state.completed_at).map(state => state.purchase_order_id));
       return {
-        pos: parsePOCache(cache.data.payload).map(po => collected.has(po.purchaseOrderId)
+        pos: parsePOCache(cache.payload).map(po => collected.has(po.purchaseOrderId)
           ? { ...po, status: "closed" } : po),
         orders: orders.map(order => ({ ...order, customer: order.companies?.name || "Customer not linked" })) as ScenarioOrder[],
-        links, fetchedAt: cache.data.fetched_at,
+        links, fetchedAt: cache.fetched_at,
       };
     },
     staleTime: 60_000,

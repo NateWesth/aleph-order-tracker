@@ -4,6 +4,7 @@ import { appStockMap, appStockQuantity, type AppStockBalance } from "@/lib/appSt
 import AppStockPanel from "./buying-sheet/AppStockPanel";
 import { readAllRows } from "@/lib/readAllRows";
 import { readRowsByIds } from "@/lib/readRowsByIds";
+import { createSavedSnapshotReader } from "@/lib/savedSnapshot";
 import { buyingRequirement, buyingPOCoverage, buyingShortfall, isOpenBuyingOrder, buyingOrderQuantity, allocateBuyingQuantity, createQuantityPool, buyingCsvCell } from "@/lib/buyingSheet";
 
 type LiveCoverage = {
@@ -83,6 +84,7 @@ const earliestTimestamp = (...dates: Array<string | null | undefined>) => {
 
 export default function BuyingSheetPage() {
   const { toast } = useToast();
+  const readZohoSnapshot = useMemo(() => createSavedSnapshotReader<ZohoStockData>("buying_sheet_cache", "buying-sheet"), []);
   const [rawRows, setRows] = useState<BuyingSheetRow[]>([]);
   const [suggestedRows, setSuggestedRows] = useState<SuggestedRestockRow[]>([]);
   const [suggestedOpen, setSuggestedOpen] = useState(false);
@@ -284,12 +286,7 @@ export default function BuyingSheetPage() {
   const fetchZohoData = async (): Promise<ZohoStockData | null> => {
     setZohoLoading(true);
     try {
-      const { data: cached, error: cacheError } = await supabase
-        .from("buying_sheet_cache")
-        .select("payload, fetched_at")
-        .eq("id", "buying-sheet")
-        .maybeSingle();
-      if (cacheError) throw cacheError;
+      const cached = await readZohoSnapshot();
 
       const payload = cached;
       const next = (payload?.payload || {}) as unknown as ZohoStockData;

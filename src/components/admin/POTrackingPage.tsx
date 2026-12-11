@@ -37,6 +37,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import { getPurchaseOrderLineDisplayName, getPurchaseOrderLineSecondaryName } from "@/lib/itemDisplay";
 import { cn } from "@/lib/utils";
 import { applyLocalPOCollectionProgress } from "@/lib/poTracking";
+import { createSavedSnapshotReader, PO_SNAPSHOT_ID } from "@/lib/savedSnapshot";
 
 interface POLine {
   sku: string;
@@ -87,6 +88,7 @@ const money = (n: number) =>
   `R${n.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function POTrackingPage() {
+  const readPOSnapshot = useMemo(() => createSavedSnapshotReader<ZohoPO[]>("po_tracking_cache", PO_SNAPSHOT_ID), []);
   const [pos, setPos] = useState<ZohoPO[]>([]);
   const [linkedOrders, setLinkedOrders] = useState<Record<string, LinkedOrderRef[]>>({});
   const [loading, setLoading] = useState(true);
@@ -237,17 +239,11 @@ export default function POTrackingPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [{ data: cached, error: cacheError }] = await Promise.all([
-        supabase
-          .from("po_tracking_cache")
-          .select("payload, fetched_at")
-          .eq("id", "00000000-0000-0000-0000-000000000003")
-          .maybeSingle(),
+      const [cached] = await Promise.all([
+        readPOSnapshot(),
         fetchLinkedOrders(),
         fetchCollectionProgress(),
       ]);
-
-      if (cacheError) throw cacheError;
 
       // Only a brand-new installation with no snapshot performs one bootstrap
       // request. Subsequent loads are database-only and webhook-driven.
@@ -256,7 +252,7 @@ export default function POTrackingPage() {
         const { data, error } = await supabase.functions.invoke("po-tracking-data", { body: { force: false } });
         if (error) throw error;
         if (data?.error) throw new Error(data.error);
-        payload = { payload: data?.purchaseOrders || [], fetched_at: data?.fetchedAt || new Date().toISOString() } as typeof cached;
+        payload = { id: PO_SNAPSHOT_ID, payload: data?.purchaseOrders || [], fetched_at: data?.fetchedAt || new Date().toISOString() };
       }
 
       const purchaseOrders = (payload?.payload || []) as unknown as ZohoPO[];

@@ -1,7 +1,8 @@
 # Roadmap
 
 - [x] Measure Supabase record and file sizes before considering history deletion: approximately 102 MB records and 170 MB files
-- [ ] Reduce the affected Supabase usage without disrupting the app — awaiting identification of the capped usage figure; hold history deletion until needed and dependencies/recovery are checked
+- [ ] Reduce unchanged Buying Sheet and PO snapshot downloads with version checks; preserve all data, live updates, recovery intervals and scheduled refreshes
+- [ ] Verify actual monthly egress after publishing — current-month transferred bytes cannot be undone; Supabase transfer totals are unavailable in the sandbox
 
 - [x] Refresh Buying Sheet stock, open POs and invoices at 07:00, 12:00 and 17:00 SAST; live run completed 24 Nov 12:05 SAST
 

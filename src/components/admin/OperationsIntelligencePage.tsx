@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isActiveOrder, orderItemBuckets } from "@/lib/orderLifecycle";
 import { readAllRows } from "@/lib/readAllRows";
 import { readRowsByIds } from "@/lib/readRowsByIds";
+import { createSavedSnapshotReader } from "@/lib/savedSnapshot";
 import { differenceInCalendarDays, formatDistanceToNow } from "date-fns";
 import { AlertTriangle, ArrowRight, Bot, BrainCircuit, Clock3, Gauge, History, PackageSearch, Plus, Save, Search, ShieldCheck, ShoppingCart, Sparkles, TrendingDown, TrendingUp, Wand2, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -26,6 +27,7 @@ const daysSince=(iso?:string|null)=>iso?Math.max(0,differenceInCalendarDays(new 
 
 export default function OperationsIntelligencePage({onNavigate}:Props){
   const {user}=useAuth(); const {toast}=useToast();
+  const readPOSnapshot=useMemo(()=>createSavedSnapshotReader<any[] | { purchaseOrders?: any[] }>("po_tracking_cache"),[user?.id]);
   const [orders,setOrders]=useState<AnyRow[]>([]); const [items,setItems]=useState<AnyRow[]>([]); const [activity,setActivity]=useState<AnyRow[]>([]);
   const [poPayload,setPoPayload]=useState<any[]>([]); const [rules,setRules]=useState<AnyRow[]>([]); const [savedViews,setSavedViews]=useState<AnyRow[]>([]);
   const [loading,setLoading]=useState(true); const [query,setQuery]=useState(""); const [inspector,setInspector]=useState<AnyRow|null>(null);
@@ -36,7 +38,7 @@ export default function OperationsIntelligencePage({onNavigate}:Props){
     const [o,a,p,r,v]=await Promise.all([
       readAllRows<AnyRow>((from,to)=>s.from("orders").select("id,order_number,status,completed_date,urgency,created_at,company_id,companyName:companies(name)").is("completed_date",null).order("created_at",{ascending:false}).order("id").range(from,to)),
       s.from("order_activity_log").select("id,order_id,title,description,activity_type,user_id,created_at").order("created_at",{ascending:false}).limit(300),
-      s.from("po_tracking_cache").select("payload,fetched_at").order("fetched_at",{ascending:false}).limit(1).maybeSingle(),
+      readPOSnapshot().then(data=>({data,error:null})),
       s.from("operational_rules").select("*").order("created_at",{ascending:false}),
       user?.id?s.from("operational_saved_views").select("*").eq("user_id",user.id).eq("workspace","intelligence").order("updated_at",{ascending:false}):Promise.resolve({data:[]}),
     ]);
@@ -46,7 +48,7 @@ export default function OperationsIntelligencePage({onNavigate}:Props){
     if(request!==latest.current)return;
     setOrders(active); setItems(i); setActivity(a.data||[]); const payload=p.data?.payload; setPoPayload(Array.isArray(payload)?payload:Array.isArray(payload?.purchaseOrders)?payload.purchaseOrders:[]); setRules(r.data||[]); setSavedViews(v.data||[]);setLoadError("");
     }catch(error){if(request===latest.current)setLoadError(error instanceof Error?error.message:"Could not refresh intelligence");}finally{if(request===latest.current)setLoading(false);}
-  },[user?.id]);
+  },[user?.id,readPOSnapshot]);
   useEffect(()=>{void load();},[load]); useLiveData(["orders","order_items","order_activity_log","operational_rules"],()=>void load(),{channelName:"intelligence-live"});
 
   const itemsByOrder=useMemo(()=>{const m=new Map<string,AnyRow[]>(); for(const item of items){const arr=m.get(item.order_id)||[];arr.push(item);m.set(item.order_id,arr);}return m;},[items]);
