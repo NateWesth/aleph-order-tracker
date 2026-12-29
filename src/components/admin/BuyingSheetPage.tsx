@@ -303,9 +303,9 @@ export default function BuyingSheetPage() {
   const fetchSuggestedRestock = async (activeSkus: Set<string>) => {
     try {
       const threeMonthsAgo = new Date(); threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-      const completedItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, description, notes, quantity, completed_at, order_id").eq("progress_stage", "completed").not("code", "is", null).gte("completed_at", threeMonthsAgo.toISOString()).order("completed_at", { ascending: false }).order("id").range(from, to)); const error = null;
-      if (error || !completedItems?.length) { setSuggestedRows([]); return; }
-      const suggested = buildSuggestedRestock(completedItems, activeSkus, getItemIdentityKey, item => ({ itemName: getItemDisplayName(item), isMiscellaneous: isMiscellaneousItem(item.code ?? '') || isMiscellaneousItem(item.name) }));
+      const historyItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, description, notes, quantity, completed_at, order_id, orders!inner(created_at)").not("code", "is", null).gte("orders.created_at", threeMonthsAgo.toISOString()).neq("orders.status", "cancelled").order("id").range(from, to));
+      if (!historyItems?.length) { setSuggestedRows([]); return; }
+      const suggested = buildSuggestedRestock(historyItems.map(item => ({ ...item, ordered_at: item.orders.created_at })), activeSkus, getItemIdentityKey, item => ({ itemName: getItemDisplayName(item), isMiscellaneous: isMiscellaneousItem(item.code ?? '') || isMiscellaneousItem(item.name) }));
       setSuggestedRows(suggested);
     } catch (err) { console.error("Failed to fetch suggested restock:", err); }
   };

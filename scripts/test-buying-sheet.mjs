@@ -46,7 +46,7 @@ test("an open supplier PO covers demand only once across lines", () => {
 });
 
 test("M-MISCELLANEOUS restock suggestions are split by description, never added up as one SKU", async () => {
-  const line = (name, quantity, completed_at, code = 'M-MISCELLANEOUS') => ({ code, name, quantity, completed_at });
+  const line = (name, quantity, completed_at, code = 'M-MISCELLANEOUS') => ({ code, name, quantity, completed_at, order_id: `${name}-${completed_at}` });
   const identity = item => item.code === 'M-MISCELLANEOUS' ? `${item.code}::${item.name.toLowerCase()}` : item.code;
   const describe = item => ({ itemName: item.name, isMiscellaneous: item.code === 'M-MISCELLANEOUS' });
   const history = [
@@ -60,4 +60,24 @@ test("M-MISCELLANEOUS restock suggestions are split by description, never added 
   assert.equal(suggestions.find(row => row.itemName === 'Cut off wheel').isMiscellaneous, true);
   const open = [...buying.buildSuggestedRestock(history, new Set(['M-MISCELLANEOUS::cut off wheel']), identity, describe)];
   assert.deepEqual(open.map(row => row.itemName), ['Glove']);
+});
+
+test("restock ranks distinct order frequency above bulk quantities and months", async () => {
+  const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+  const line = (code, order_id, ordered_at, quantity) => ({ code, name: code, order_id, ordered_at, completed_at: null, quantity });
+  const rows = buying.buildSuggestedRestock([
+    line('FREQUENT', 'a', '2026-10-01', 1), line('FREQUENT', 'b', '2026-10-02', 1), line('FREQUENT', 'c', '2026-11-01', 1), line('FREQUENT', 'd', '2026-11-02', 1),
+    line('BULK', 'x', '2026-10-01', 10000), line('BULK', 'y', '2026-11-01', 10000), line('BULK', 'z', '2026-12-01', 10000),
+  ], new Set(), item => item.code, item => ({itemName:item.name,isMiscellaneous:false}));
+  assert.deepEqual(rows.map(row => [row.sku, row.totalOrders]), [['FREQUENT', 4], ['BULK', 3]]);
+});
+
+test("repeated product lines on one order count once and use order dates", async () => {
+  const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+  const line = (order_id, ordered_at, quantity) => ({code:'SKU',name:'Product',order_id,ordered_at,completed_at:'2026-12-20',quantity});
+  const rows = buying.buildSuggestedRestock([line('a','2026-10-01',2),line('a','2026-10-01',3),line('b','2026-11-01',5)],new Set(),item=>item.code,item=>({itemName:item.name,isMiscellaneous:false}));
+  assert.equal(rows[0].totalOrders, 2);
+  assert.equal(rows[0].monthsAppeared, 2);
+  assert.equal(rows[0].avgMonthlyQty, 5);
+  assert.equal(rows[0].lastOrderedDate, '2026-11-01');
 });
