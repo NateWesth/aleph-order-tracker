@@ -1,3 +1,4 @@
+import type { RestockSuggestion } from "@/lib/buyingSheet";
 export interface BuyingSheetRow {
   /** Stable UI/workflow identity. Differs from sku for shared M-MISC lines. */
   rowKey: string;
@@ -55,17 +56,8 @@ export interface BuyingSheetRow {
   weeklyTrend: number; // % change week over week
 }
 
-export interface SuggestedRestockRow {
-  /** One row per product; differs from sku for shared M-MISC lines. */
-  rowKey: string;
-  isMiscellaneous: boolean;
-  sku: string;
-  itemName: string;
-  monthsAppeared: number;
-  avgMonthlyQty: number;
-  totalOrders: number;
-  lastOrderedDate: string;
-}
+/** One row per product; rowKey differs from sku for shared M-MISC lines. */
+export type SuggestedRestockRow = RestockSuggestion;
 
 export interface ZohoStockData {
   [sku: string]: {

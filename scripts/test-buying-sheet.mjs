@@ -45,6 +45,7 @@ test("an open supplier PO covers demand only once across lines", () => {
   assert.equal(pool.take("SKU-A", 10), 0);
 });
 
+const NOW = new Date("2026-12-29T08:00:00Z");
 test("M-MISCELLANEOUS restock suggestions are split by description, never added up as one SKU", async () => {
   const line = (name, quantity, completed_at, code = 'M-MISCELLANEOUS') => ({ code, name, quantity, completed_at, order_id: `${name}-${completed_at}` });
   const identity = item => item.code === 'M-MISCELLANEOUS' ? `${item.code}::${item.name.toLowerCase()}` : item.code;
@@ -55,10 +56,10 @@ test("M-MISCELLANEOUS restock suggestions are split by description, never added 
     line('Glove', 50, '2026-10-01', 'PA56'), line('Glove', 70, '2026-12-01', 'PA56'),
   ];
   const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
-  const suggestions = [...buying.buildSuggestedRestock(history, new Set(), identity, describe)];
-  assert.deepEqual(suggestions.map(row => [row.itemName, row.avgMonthlyQty]), [['Glove', 60], ['Cut off wheel', 15]]);
+  const suggestions = [...buying.buildSuggestedRestock(history, new Set(), identity, describe, NOW)];
+  assert.deepEqual(suggestions.map(row => [row.itemName, row.avgMonthlyQty]), [['Glove', 40], ['Cut off wheel', 10]]);
   assert.equal(suggestions.find(row => row.itemName === 'Cut off wheel').isMiscellaneous, true);
-  const open = [...buying.buildSuggestedRestock(history, new Set(['M-MISCELLANEOUS::cut off wheel']), identity, describe)];
+  const open = [...buying.buildSuggestedRestock(history, new Set(['M-MISCELLANEOUS::cut off wheel']), identity, describe, NOW)];
   assert.deepEqual(open.map(row => row.itemName), ['Glove']);
 });
 
@@ -68,16 +69,49 @@ test("restock ranks distinct order frequency above bulk quantities and months", 
   const rows = buying.buildSuggestedRestock([
     line('FREQUENT', 'a', '2026-10-01', 1), line('FREQUENT', 'b', '2026-10-02', 1), line('FREQUENT', 'c', '2026-11-01', 1), line('FREQUENT', 'd', '2026-11-02', 1),
     line('BULK', 'x', '2026-10-01', 10000), line('BULK', 'y', '2026-11-01', 10000), line('BULK', 'z', '2026-12-01', 10000),
-  ], new Set(), item => item.code, item => ({itemName:item.name,isMiscellaneous:false}));
+  ], new Set(), item => item.code, item => ({itemName:item.name,isMiscellaneous:false}), NOW);
   assert.deepEqual(rows.map(row => [row.sku, row.totalOrders]), [['FREQUENT', 4], ['BULK', 3]]);
 });
 
 test("repeated product lines on one order count once and use order dates", async () => {
   const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
   const line = (order_id, ordered_at, quantity) => ({code:'SKU',name:'Product',order_id,ordered_at,completed_at:'2026-12-20',quantity});
-  const rows = buying.buildSuggestedRestock([line('a','2026-10-01',2),line('a','2026-10-01',3),line('b','2026-11-01',5)],new Set(),item=>item.code,item=>({itemName:item.name,isMiscellaneous:false}));
+  const rows = buying.buildSuggestedRestock([line('a','2026-10-01',2),line('a','2026-10-01',3),line('b','2026-11-01',5)],new Set(),item=>item.code,item=>({itemName:item.name,isMiscellaneous:false}),NOW);
   assert.equal(rows[0].totalOrders, 2);
   assert.equal(rows[0].monthsAppeared, 2);
-  assert.equal(rows[0].avgMonthlyQty, 5);
+  assert.equal(rows[0].avgMonthlyQty, 3.3);
   assert.equal(rows[0].lastOrderedDate, '2026-11-01');
+});
+
+test("restock only counts the last three months and never invents quantities", async () => {
+  const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+  const line = (code, order_id, ordered_at, quantity, order_number = order_id) => ({ code, name: code, order_id, order_number, ordered_at, completed_at: null, quantity });
+  const plain = item => ({ itemName: item.name, isMiscellaneous: false });
+  const rows = buying.buildSuggestedRestock([
+    // Just outside the window: must not make OLD look regular.
+    line('OLD', 'o1', '2026-09-28T07:00:00Z', 5), line('OLD', 'o2', '2026-12-01', 5),
+    // Two orders inside one monthly period are one period, not two.
+    line('SAMEPERIOD', 's1', '2026-11-30', 5), line('SAMEPERIOD', 's2', '2026-12-20', 5),
+    // Zero and missing quantities are not purchases.
+    line('NOQTY', 'n1', '2026-10-05', 0), line('NOQTY', 'n2', '2026-11-05', null), line('NOQTY', 'n3', '2026-12-05', 4),
+    line('REAL', 'r1', '2026-10-05', 4, 'SO-1'), line('REAL', 'r1', '2026-10-05', 2, 'SO-1'), line('REAL', 'r2', '2026-11-05', 1.5, 'SO-2'), line('REAL', 'r3', '2026-12-29T07:59:00Z', 3, 'SO-3'),
+    line('REAL', 'future', '2026-12-30', 99),
+  ], new Set(), item => item.code, plain, NOW);
+  assert.deepEqual(rows.map(row => row.sku), ['REAL']);
+  const real = rows[0];
+  assert.equal(real.totalOrders, 3);
+  assert.equal(real.monthsAppeared, 3);
+  assert.equal(real.totalQuantity, 10.5);
+  assert.equal(real.avgMonthlyQty, 3.5);
+  assert.deepEqual(real.periods.map(period => [period.orders, period.quantity]), [[1, 3], [1, 1.5], [1, 6]]);
+  assert.deepEqual(real.orders.map(order => [order.orderNumber, order.quantity]), [['SO-3', 3], ['SO-2', 1.5], ['SO-1', 6]]);
+  // The breakdown always adds up to the headline figures.
+  assert.equal(real.periods.reduce((sum, period) => sum + period.quantity, 0), real.totalQuantity);
+  assert.equal(real.periods.reduce((sum, period) => sum + period.orders, 0), real.totalOrders);
+  assert.equal(real.orders.reduce((sum, order) => sum + order.quantity, 0), real.totalQuantity);
+});
+test("month arithmetic clamps short months", async () => {
+  const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+  assert.equal(buying.monthsBefore(new Date(2026, 4, 31, 10), 3).getDate(), 28);
+  assert.equal(buying.monthsBefore(new Date(2026, 4, 31, 10), 3).getMonth(), 1);
 });

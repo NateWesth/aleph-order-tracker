@@ -5,7 +5,7 @@ import AppStockPanel from "./buying-sheet/AppStockPanel";
 import { readAllRows } from "@/lib/readAllRows";
 import { readRowsByIds } from "@/lib/readRowsByIds";
 import { createSavedSnapshotReader } from "@/lib/savedSnapshot";
-import { buyingRequirement, buyingPOCoverage, buyingShortfall, isOpenBuyingOrder, buyingOrderQuantity, allocateBuyingQuantity, createQuantityPool, buyingCsvCell, buildSuggestedRestock } from "@/lib/buyingSheet";
+import { buyingRequirement, buyingPOCoverage, buyingShortfall, isOpenBuyingOrder, buyingOrderQuantity, allocateBuyingQuantity, createQuantityPool, buyingCsvCell, buildSuggestedRestock, restockWindowStart } from "@/lib/buyingSheet";
 
 type LiveCoverage = {
   asOf: string | null;
@@ -87,6 +87,8 @@ export default function BuyingSheetPage() {
   const readZohoSnapshot = useMemo(() => createSavedSnapshotReader<ZohoStockData>("buying_sheet_cache", "buying-sheet"), []);
   const [rawRows, setRows] = useState<BuyingSheetRow[]>([]);
   const [suggestedRows, setSuggestedRows] = useState<SuggestedRestockRow[]>([]);
+  const [suggestedAsOf, setSuggestedAsOf] = useState<Date | null>(null);
+  const [suggestedError, setSuggestedError] = useState<string | null>(null);
   const [insightsOpen, setInsightsOpen] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("buying-insights-open") === "1");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -302,12 +304,16 @@ export default function BuyingSheetPage() {
 
   const fetchSuggestedRestock = async (activeSkus: Set<string>) => {
     try {
-      const threeMonthsAgo = new Date(); threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-      const historyItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, description, notes, quantity, completed_at, order_id, orders!inner(created_at)").not("code", "is", null).gte("orders.created_at", threeMonthsAgo.toISOString()).neq("orders.status", "cancelled").order("id").range(from, to));
-      if (!historyItems?.length) { setSuggestedRows([]); return; }
-      const suggested = buildSuggestedRestock(historyItems.map(item => ({ ...item, ordered_at: item.orders.created_at })), activeSkus, getItemIdentityKey, item => ({ itemName: getItemDisplayName(item), isMiscellaneous: isMiscellaneousItem(item.code ?? '') || isMiscellaneousItem(item.name) }));
+      const now = new Date();
+      const historyItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, description, notes, quantity, completed_at, order_id, orders!inner(created_at, order_number, status)").not("code", "is", null).gte("orders.created_at", restockWindowStart(now).toISOString()).or("status.is.null,status.neq.cancelled", { referencedTable: "orders" }).order("id").range(from, to));
+      const suggested = buildSuggestedRestock((historyItems || []).map(item => ({ ...item, ordered_at: item.orders.created_at, order_number: item.orders.order_number })), activeSkus, getItemIdentityKey, item => ({ itemName: getItemDisplayName(item), isMiscellaneous: isMiscellaneousItem(item.code ?? '') || isMiscellaneousItem(item.name) }), now);
       setSuggestedRows(suggested);
-    } catch (err) { console.error("Failed to fetch suggested restock:", err); }
+      setSuggestedAsOf(now);
+      setSuggestedError(null);
+    } catch (err) {
+      console.error("Failed to fetch suggested restock:", err);
+      setSuggestedError("Suggested restock could not be recalculated. Refresh the Buying Sheet before relying on it.");
+    }
   };
 
   const getDemandTrend = (sku: string): { trend: "up" | "down" | "stable" | "new"; lastMonth: number; prevMonth: number } => {
@@ -1348,7 +1354,7 @@ export default function BuyingSheetPage() {
           ))}
         </section>
 
-        <SuggestedRestockPanel rows={suggestedRows} />
+        <SuggestedRestockPanel rows={suggestedRows} asOf={suggestedAsOf} error={suggestedError} />
 
         <p role="status" className="text-xs text-muted-foreground">
           {automaticRefresh?.last_success_at ? `Supplier POs and customer invoices checked ${new Date(automaticRefresh.last_success_at).toLocaleString()}` : liveCoverageAsOf ? `Latest saved supplier PO or invoice update ${liveCoverageAsOf.toLocaleString()}` : "Supplier PO and invoice figures could not be loaded"}
