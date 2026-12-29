@@ -141,7 +141,7 @@ export default function BuyingSheetPage() {
     const score = !supplierData.error && vendor ? supplierData.scores.get(vendor.id) : undefined;
     const avgLeadTimeDays = score?.averageLeadDays ?? null;
     const supplierSafetyDays = score?.safetyDays ?? 0;
-    const h = demandHistory.get(row.sku);
+    const h = demandHistory.get(row.rowKey);
     const stdDev = h ? Math.abs(h.lastMonth - h.prevMonth) / 2 : 0;
     const demandBuffer = Math.ceil(1.65 * stdDev * Math.sqrt((avgLeadTimeDays ?? 14) / 30));
     const safetyStock = supplierSafetyStock(demandBuffer, row.dailyBurnRate, supplierSafetyDays);
@@ -303,7 +303,7 @@ export default function BuyingSheetPage() {
   const fetchSuggestedRestock = async (activeSkus: Set<string>) => {
     try {
       const threeMonthsAgo = new Date(); threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-      const completedItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, quantity, completed_at, order_id").eq("progress_stage", "completed").not("code", "is", null).gte("completed_at", threeMonthsAgo.toISOString()).order("completed_at", { ascending: false }).order("id").range(from, to)); const error = null;
+      const completedItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, description, notes, quantity, completed_at, order_id").eq("progress_stage", "completed").not("code", "is", null).gte("completed_at", threeMonthsAgo.toISOString()).order("completed_at", { ascending: false }).order("id").range(from, to)); const error = null;
       if (error || !completedItems?.length) { setSuggestedRows([]); return; }
       const suggested = buildSuggestedRestock(completedItems, activeSkus, getItemIdentityKey, item => ({ itemName: getItemDisplayName(item), isMiscellaneous: isMiscellaneousItem(item.code ?? '') || isMiscellaneousItem(item.name) }));
       setSuggestedRows(suggested);

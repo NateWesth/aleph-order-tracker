@@ -418,11 +418,11 @@ async function fetchOutstandingPurchaseOrders(accessToken: string, orgId: string
   // complete the PO when they quote its number, with or without the dash.
   try {
     const invoiced = await fetchInvoicedPONumbers(accessToken, orgId)
-    return results.map((po) => ({ ...po, matchedBill: invoiced.get(normalizePONumber(po.purchaseOrderNumber)) ?? po.matchedBill ?? null }))
+    return results.map((po) => ({ ...po, matchedBill: invoiced.get(normalizePONumber(po.purchaseOrderNumber)) ?? po.matchedBill ?? cachedById.get(po.purchaseOrderId)?.matchedBill ?? null }))
   } catch (e) {
     // Earlier matches are kept; quantities above are still a complete snapshot.
     console.error('Could not read supplier invoices for PO matching:', e)
-    return results
+    return results.map((po) => ({ ...po, matchedBill: po.matchedBill ?? cachedById.get(po.purchaseOrderId)?.matchedBill ?? null }))
   }
 }
 
