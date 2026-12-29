@@ -1358,7 +1358,7 @@ export default function BuyingSheetPage() {
 
         <p role="status" className="text-xs text-muted-foreground">
           {automaticRefresh?.last_success_at ? `Supplier POs and customer invoices checked ${new Date(automaticRefresh.last_success_at).toLocaleString()}` : liveCoverageAsOf ? `Latest saved supplier PO or invoice update ${liveCoverageAsOf.toLocaleString()}` : "Supplier PO and invoice figures could not be loaded"}
-          {" · automatic checks at 07:00, 12:00 and 17:00"}{automaticRefresh?.running && !automaticRefresh.error && " · update in progress…"}{automaticRefresh?.error && " · last automatic check failed, previous figures kept"}
+          {" · automatic checks at 07:00, 12:00 and 15:00 SAST"}{automaticRefresh?.running && !automaticRefresh.error && " · update in progress…"}{automaticRefresh?.error && " · last automatic check failed, previous figures kept"}
           {unverifiedStockCount > 0 && ` · ${unverifiedStockCount} items have no opening stock count`}
         </p>
 
