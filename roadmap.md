@@ -126,3 +126,6 @@
 - [ ] Automatic Zoho checks, PO refresh and the AI summary resume only when Supabase lifts the data-allowance restriction (requests answered 402 since 9 Dec)
 
 - [x] Items, Customers/Clients and Suppliers: compact headings and rectangular directory rows; desktop/phone sample layouts and item/supplier edit dialogs checked
+
+- [ ] Admins choose which pages each user can see (hidden-page list per user, menu + navigation respect it)
+- [ ] Today page: new layout with more useful content
