@@ -28,7 +28,7 @@ interface CompanyTableProps {
 export default function CompanyTable({ companies, onCopyCode, onEditCompany, onDeleteCompany, onAssignCompany, assignmentNames = {} }: CompanyTableProps) {
   if (companies.length === 0) {
     return (
-      <div className="rounded-[28px] border-2 border-dashed border-border bg-card/45 py-16 text-center text-muted-foreground">
+      <div className="rounded-md border-2 border-dashed border-border bg-card/45 py-12 text-center text-muted-foreground">
         <Building2 className="mx-auto mb-3 h-10 w-10 opacity-40" />
         <p className="font-semibold text-foreground">No clients found</p>
       </div>
@@ -36,37 +36,14 @@ export default function CompanyTable({ companies, onCopyCode, onEditCompany, onD
   }
 
   return (
-    <div className="client-directory-grid grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-      {companies.map((company) => (
-        <article key={company.id} className="group relative overflow-hidden rounded-[26px] border border-border/60 bg-card/90 shadow-[0_24px_52px_-44px_hsl(var(--foreground)/.48)] transition-all hover:-translate-y-1 hover:border-emerald-500/25">
-          <div className="flex items-start gap-3 bg-gradient-to-r from-emerald-500/10 to-transparent p-4">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"><Building2 className="h-5 w-5" /></span>
-            <div className="min-w-0 flex-1">
-              <h3 className="truncate font-display text-lg font-black text-foreground">{company.name}</h3>
-              <button onClick={() => onCopyCode(company.code)} className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-background/70 px-2 py-1 font-mono text-[10px] font-bold text-muted-foreground transition-colors hover:text-foreground">
-                {company.code}<Copy className="h-3 w-3" />
-              </button>
-            </div>
-            <div className="flex gap-1">
-              {onAssignCompany && <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl" onClick={() => onAssignCompany(company)} aria-label={`Assign purchasing and invoicing for ${company.name}`} title="Assign purchasing & invoicing"><UserRoundCog className="h-4 w-4" /></Button>}
-              <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl" onClick={() => onEditCompany(company)} aria-label={`Edit ${company.name}`}><Edit className="h-4 w-4" /></Button>
-              <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl text-destructive hover:text-destructive" onClick={() => onDeleteCompany(company)} aria-label={`Delete ${company.name}`}><Trash2 className="h-4 w-4" /></Button>
-            </div>
-          </div>
-
-          <div className="grid gap-2 p-4 text-sm">
-            {onAssignCompany && <Button variant="outline" size="sm" className="justify-start" onClick={() => onAssignCompany(company)}><UserRoundCog className="mr-2 h-4 w-4 shrink-0" /><span className="truncate">Purchasing & invoicing: {company.purchasing_invoicing_user_id ? assignmentNames[company.purchasing_invoicing_user_id] || "Linked user" : "Unassigned"}</span></Button>}
-            <div className="flex min-w-0 items-center gap-2 rounded-xl bg-muted/35 px-3 py-2.5">
-              <UserRound className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-              <span className="truncate text-muted-foreground">{company.contact_person || "No contact assigned"}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex min-w-0 items-center gap-2 rounded-xl bg-muted/35 px-3 py-2.5"><Mail className="h-3.5 w-3.5 shrink-0 text-emerald-500" /><span className="truncate text-xs text-muted-foreground">{company.email || "No email"}</span></div>
-              <div className="flex min-w-0 items-center gap-2 rounded-xl bg-muted/35 px-3 py-2.5"><Phone className="h-3.5 w-3.5 shrink-0 text-emerald-500" /><span className="truncate text-xs text-muted-foreground">{company.phone || "No phone"}</span></div>
-            </div>
-          </div>
-        </article>
-      ))}
+    <div className="overflow-hidden rounded-md border border-border bg-card">
+      <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_110px] gap-4 border-b border-border bg-muted/30 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground lg:grid"><span>Customer</span><span>Contact details</span><span>Purchasing & invoicing</span><span className="text-right">Actions</span></div>
+      {companies.map(company => <article key={company.id} className="grid min-w-0 gap-3 border-b border-border px-4 py-3 last:border-0 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_110px] lg:items-center">
+        <div className="min-w-0"><h3 className="break-words text-sm font-semibold">{company.name}</h3><button onClick={() => onCopyCode(company.code)} className="mt-1 inline-flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground hover:text-primary" aria-label={`Copy code ${company.code}`}>{company.code}<Copy className="h-3 w-3" /></button></div>
+        <div className="min-w-0 space-y-1 text-xs text-muted-foreground"><p className="break-words">{company.contact_person || "No contact assigned"}</p><p className="break-all">{company.email || "No email"}</p><p>{company.phone || "No phone"}</p></div>
+        <div className="min-w-0">{onAssignCompany ? <Button variant="ghost" size="sm" className="h-auto max-w-full justify-start px-0 py-1 text-xs" onClick={() => onAssignCompany(company)}><UserRoundCog className="mr-1.5 h-3.5 w-3.5 shrink-0" /><span className="truncate">{company.purchasing_invoicing_user_id ? assignmentNames[company.purchasing_invoicing_user_id] || "Linked user" : "Unassigned"}</span></Button> : <span className="text-xs text-muted-foreground">{company.account_manager || "–"}</span>}</div>
+        <div className="flex justify-end gap-1">{onAssignCompany && <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => onAssignCompany(company)} aria-label={`Assign purchasing and invoicing for ${company.name}`}><UserRoundCog className="h-3.5 w-3.5" /></Button>}<Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => onEditCompany(company)} aria-label={`Edit ${company.name}`}><Edit className="h-3.5 w-3.5" /></Button><Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => onDeleteCompany(company)} aria-label={`Delete ${company.name}`}><Trash2 className="h-3.5 w-3.5" /></Button></div>
+      </article>)}
     </div>
   );
 }

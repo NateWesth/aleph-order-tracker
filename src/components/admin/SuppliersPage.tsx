@@ -36,7 +36,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import PageHeader from "@/components/ui/PageHeader";
+import DirectoryHeader from "./components/DirectoryHeader";
 
 interface Supplier {
   id: string;
@@ -229,8 +229,8 @@ export default function SuppliersPage() {
   }
 
   return (
-    <div className="aleph-page-workspace aleph-suppliers-workspace space-y-5">
-      <PageHeader
+    <div className="aleph-page-workspace aleph-suppliers-workspace space-y-3">
+      <DirectoryHeader
         title="Suppliers"
         icon={Truck}
         description="Vendors arrive automatically from Zoho document events, plus any you add manually."
@@ -379,99 +379,16 @@ export default function SuppliersPage() {
         }
       />
 
-      {/* Suppliers List */}
-      {isMobile ? (
-        <div className="space-y-3">
-          {filteredSuppliers.length === 0 ? (
-            <Card>
-              <CardContent className="py-8 text-center text-muted-foreground">
-                No suppliers found
-              </CardContent>
-            </Card>
-          ) : (
-            filteredSuppliers.map((supplier) => (
-              <Card key={supplier.id}>
-                <CardHeader className="pb-2">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <CardTitle className="text-base">{supplier.name}</CardTitle>
-                      <p className="text-sm text-muted-foreground font-mono">
-                        {supplier.code}
-                      </p>
-                    </div>
-                    <div className="flex gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleOpenDialog(supplier)}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => {
-                          setSupplierToDelete(supplier);
-                          setDeleteDialogOpen(true);
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="pt-0 text-sm space-y-1">
-                  {supplier.contact_person && (
-                    <p>Contact: {supplier.contact_person}</p>
-                  )}
-                  {supplier.phone && <p>Phone: {supplier.phone}</p>}
-                  {supplier.email && (
-                    <p className="text-muted-foreground truncate">
-                      {supplier.email}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            ))
-          )}
-        </div>
-      ) : (
-        <div className="supplier-directory-grid grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-          {filteredSuppliers.length === 0 ? (
-            <div className="col-span-full rounded-[26px] border-2 border-dashed border-border bg-card/45 py-14 text-center text-muted-foreground">No suppliers found</div>
-          ) : filteredSuppliers.map((supplier) => (
-            <article key={supplier.id} className="group overflow-hidden rounded-[26px] border border-border/60 bg-card/90 shadow-[0_24px_50px_-42px_hsl(var(--foreground)/.5)] transition-all hover:-translate-y-1 hover:border-primary/25">
-              <div className="flex items-start gap-3 bg-gradient-to-r from-orange-500/10 to-transparent p-4">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-500/15 text-orange-600 dark:text-orange-300"><Truck className="h-5 w-5" /></span>
-                <div className="min-w-0 flex-1">
-                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Vendor {supplier.code}</p>
-                  <h3 className="mt-1 truncate font-display text-lg font-black text-foreground">{supplier.name}</h3>
-                </div>
-                <div className="flex gap-1">
-                  <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl" onClick={() => handleOpenDialog(supplier)} aria-label={`Edit ${supplier.name}`}><Pencil className="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="icon" className="h-9 w-9 rounded-xl" onClick={() => { setSupplierToDelete(supplier); setDeleteDialogOpen(true); }} aria-label={`Delete ${supplier.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-px bg-border/45">
-                <div className="bg-background/60 p-3">
-                  <p className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">Contact</p>
-                  <p className="mt-1 truncate text-sm font-semibold text-foreground">{supplier.contact_person || "Not assigned"}</p>
-                </div>
-                <div className="bg-background/60 p-3">
-                  <p className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">Phone</p>
-                  <p className="mt-1 truncate text-sm font-semibold text-foreground">{supplier.phone || "Not added"}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
-                <Mail className="h-3.5 w-3.5 shrink-0 text-orange-500" />
-                <span className="truncate">{supplier.email || "No supplier email"}</span>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      <div className="overflow-hidden rounded-md border border-border bg-card">
+        <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_80px] gap-4 border-b border-border bg-muted/30 px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground lg:grid"><span>Supplier</span><span>Contact / phone</span><span>Email</span><span className="text-right">Actions</span></div>
+        {filteredSuppliers.length === 0 ? <p className="py-12 text-center text-sm text-muted-foreground">No suppliers found</p> : filteredSuppliers.map(supplier => <article key={supplier.id} className="grid min-w-0 gap-3 border-b border-border px-4 py-3 last:border-0 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_80px] lg:items-center">
+          <div className="min-w-0"><h3 className="break-words text-sm font-semibold">{supplier.name}</h3><p className="mt-1 break-words font-mono text-[10px] text-muted-foreground">{supplier.code}</p></div>
+          <div className="min-w-0 text-xs text-muted-foreground"><p className="break-words">{supplier.contact_person || "No contact assigned"}</p><p className="mt-1">{supplier.phone || "No phone"}</p></div>
+          <p className="min-w-0 break-all text-xs text-muted-foreground">{supplier.email || "No supplier email"}</p>
+          <div className="flex justify-end gap-1"><Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleOpenDialog(supplier)} aria-label={`Edit ${supplier.name}`}><Pencil className="h-3.5 w-3.5" /></Button><Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => { setSupplierToDelete(supplier); setDeleteDialogOpen(true); }} aria-label={`Delete ${supplier.name}`}><Trash2 className="h-3.5 w-3.5" /></Button></div>
+        </article>)}
+      </div>
 
-      {/* Delete Confirmation Dialog */}
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

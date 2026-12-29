@@ -11,7 +11,7 @@ import {
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { Plus, Search, Users, Building2, RefreshCw } from "lucide-react";
-import PageHeader from "@/components/ui/PageHeader";
+import DirectoryHeader from "./components/DirectoryHeader";
 import { Input } from "@/components/ui/input";
 
 import CompanyForm, { companySchema, type CompanyFormValues } from "./components/CompanyForm";
@@ -221,8 +221,8 @@ export default function ClientCompaniesPage() {
   }
 
   return (
-    <div className="aleph-page-workspace aleph-clients-workspace space-y-5">
-      <PageHeader
+    <div className="aleph-page-workspace aleph-clients-workspace space-y-3">
+      <DirectoryHeader
         title="Clients"
         icon={Building2}
         description="Companies you supply, their codes and portal invites."

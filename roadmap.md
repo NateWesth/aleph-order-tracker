@@ -124,3 +124,5 @@
 - [x] Stats: rebuilt around current operational figures with a daily AI summary
 - [ ] Verify the five redesigned pages while signed in — external staff sign-in is unavailable in the sandbox
 - [ ] Automatic Zoho checks, PO refresh and the AI summary resume only when Supabase lifts the data-allowance restriction (requests answered 402 since 9 Dec)
+
+- [x] Items, Customers/Clients and Suppliers: compact headings and rectangular directory rows; desktop/phone sample layouts and item/supplier edit dialogs checked
