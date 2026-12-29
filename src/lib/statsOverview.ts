@@ -141,6 +141,7 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
       avgTurnaroundDays: turnarounds.length ? Math.round((turnarounds.reduce((a, b) => a + b, 0) / turnarounds.length) * 10) / 10 : null,
     },
     weekly,
+    activity: buildOrderActivity(orders, now),
     clients: Array.from(clients.values()).sort((a, b) => b.value - a.value || b.orders - a.orders).slice(0, 6),
     clientExposure: Array.from(clientExposure.values()).sort((a, b) => b.value - a.value || b.orders - a.orders).slice(0, 6),
     workload: Array.from(workload.values()).sort((a, b) => b.open - a.open),
@@ -148,3 +149,21 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
 }
 
 export type StatsOverview = ReturnType<typeof buildStatsOverview>;
+
+/** Creation activity, not staff productivity; UTC+2 has no daylight-saving shift. */
+export function buildOrderActivity(orders: StatsOrder[], now = new Date()) {
+  const cells = Array.from({ length: 168 }, (_, index) => ({ day: Math.floor(index / 24), hour: index % 24, count: 0 }));
+  const seen = new Set<string>();
+  const from = now.getTime() - 90 * DAY;
+  for (const order of orders) {
+    const ms = time(order.created_at);
+    if (!Number.isFinite(ms) || ms < from || ms > now.getTime() || seen.has(order.id)) continue;
+    seen.add(order.id);
+    const local = new Date(ms + 2 * 60 * 60 * 1000);
+    const day = (local.getUTCDay() + 6) % 7;
+    cells[day * 24 + local.getUTCHours()].count += 1;
+  }
+  const total = cells.reduce((sum, cell) => sum + cell.count, 0);
+  const peak = total ? [...cells].sort((a, b) => b.count - a.count || a.day - b.day || a.hour - b.hour)[0] : null;
+  return { cells, total, max: Math.max(1, ...cells.map(cell => cell.count)), peak };
+}

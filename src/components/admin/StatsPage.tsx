@@ -13,6 +13,7 @@ import { isActiveOrder } from "@/lib/orderLifecycle";
 import { supplierToday } from "@/lib/supplierReliability";
 import { buildStatsOverview, LONG_WAIT_DAYS, type StatsItem, type StatsOrder, type StatsOverview } from "@/lib/statsOverview";
 import ReportGenerator from "./ReportGenerator";
+import OrderActivityHeatmap from "./OrderActivityHeatmap";
 
 const PRESETS = [
   { key: "7d", label: "7 days", days: 7 },
@@ -28,7 +29,7 @@ async function loadOrderStats(days: number) {
   const to = new Date();
   const from = subDays(to, days);
   // Open orders of any age, plus everything received or completed far enough back for the weekly chart.
-  const since = subDays(to, Math.max(days, 28) + 7).toISOString();
+  const since = subDays(to, Math.max(days, 90) + 7).toISOString();
   const orders = await readAllRows<StatsOrder>((start, end) => supabase.from("orders")
     .select("id,order_number,status,urgency,created_at,completed_date,total_amount,company_id,assigned_to")
     .or(`completed_date.is.null,completed_date.gte.${since},created_at.gte.${since}`).order("id").range(start, end));
@@ -79,7 +80,7 @@ type OperationsCounts = Awaited<ReturnType<typeof loadOperationsCounts>>;
 export default function StatsPage() {
   const [preset, setPreset] = useState<PresetKey>("30d");
   const days = PRESETS.find((option) => option.key === preset)!.days;
-  const orders = useQuery({ queryKey: ["stats-orders", days], queryFn: () => loadOrderStats(days), staleTime: 60_000 });
+  const orders = useQuery({ queryKey: ["stats-orders", "activity-v1", days], queryFn: () => loadOrderStats(days), staleTime: 60_000 });
   const operations = useQuery({ queryKey: ["stats-operations"], queryFn: loadOperationsCounts, staleTime: 60_000 });
 
   if (orders.isLoading) return <PageSkeleton variant="stats" />;
@@ -160,6 +161,7 @@ export default function StatsPage() {
             <p className="mt-2 text-[10px] text-muted-foreground">Completions can include older orders; this is not a completion rate for the received orders. Values are saved totals, not revenue or profit.</p>
           </Panel>
 
+          <OrderActivityHeatmap activity={overview.activity} />
           <Panel title="Clients with the most open order value">
             {overview.clientExposure.length === 0 ? <Empty>No open orders.</Empty> : <div className="divide-y divide-border">
               {overview.clientExposure.map((client, index) => <div key={client.companyId ?? "none"} className="flex items-center gap-3 py-2.5 text-xs"><span className="w-5 text-muted-foreground tabular-nums">{String(index + 1).padStart(2, "0")}</span><div className="min-w-0 flex-1"><p className="truncate font-semibold">{company(client.companyId)}</p><p className="mt-0.5 text-muted-foreground">{client.orders} open · {client.longWaiting} over 7 days old</p></div><span className="shrink-0 font-semibold tabular-nums">{money(client.value)}</span></div>)}

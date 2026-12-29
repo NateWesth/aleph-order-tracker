@@ -94,3 +94,16 @@ test('client exposure uses only open order values and flags urgent unassigned wo
   const result = buildStatsOverview([order('URGENT', { urgency: 'high', total_amount: 750 }), order('ASSIGNED', { urgency: 'urgent', assigned_to: 'u1' })], [], range, now);
   assert.equal(result.open.urgentUnassigned, 1);
 });
+
+
+test('heatmap counts unique order creation in 90 days using South African day and hour', () => {
+  const rows = [order('A', { created_at: '2026-12-27T22:30:00Z' }), order('A', { created_at: '2026-12-27T22:30:00Z' }), order('B', { created_at: '2026-12-27T22:45:00Z' }), order('OLD', { created_at: new Date(now.getTime() - 90 * 86400000 - 1).toISOString() }), order('FUTURE', { created_at: '2027-01-01T00:00:00Z' }), order('UNKNOWN', { created_at: null })];
+  const result = buildStatsOverview(rows, [], range, now).activity;
+  assert.equal(result.total, 2);
+  assert.equal(result.cells.length, 168);
+  assert.deepEqual({ ...result.peak }, { day: 0, hour: 0, count: 2 });
+  assert.equal(result.cells.reduce((sum, cell) => sum + cell.count, 0), result.total);
+  const empty = buildStatsOverview([], [], range, now).activity;
+  assert.equal(empty.peak, null);
+  assert.equal(empty.max, 1);
+});
