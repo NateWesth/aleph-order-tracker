@@ -182,18 +182,18 @@ export default function FabricationPage() {
   const menuIds = menu ? targetIds(menu.id) : [];
 
   return <div className="space-y-4">
-    <nav aria-label="Filter projects by fabrication stage" className="rounded-xl border border-border bg-card p-2 shadow-sm">
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5 lg:grid lg:grid-flow-col lg:auto-cols-fr lg:overflow-visible lg:pb-0">
+    <nav aria-label="Filter projects by fabrication stage" className="rounded-lg border border-border bg-card p-1.5 shadow-sm">
+      <div className="flex gap-1 overflow-x-auto pb-0.5">
         {[{ id: "all", label: "All open" }, ...FABRICATION_STAGES.filter(([stage]) => stage !== "completed").map(([id, label]) => ({ id, label }))].map((stage) => {
           const selectedStage = tab === "active" && stageFilter === stage.id;
           const count = stage.id === "all" ? stageProjects.length : stageProjects.filter((project) => project.stage === stage.id).length;
           return <button key={stage.id} type="button" aria-pressed={selectedStage} title={stage.label}
             onClick={() => { setTab("active"); setStageFilter(stage.id); setSelected(new Set()); }}
-            className={cn("flex min-w-[92px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition lg:min-w-0 lg:shrink",
+            className={cn("flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-center transition lg:flex-1",
               selectedStage ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-transparent bg-muted/40 hover:border-primary/25 hover:bg-accent/50",
               !selectedStage && count === 0 && "text-muted-foreground")}>
-            <span className="font-display text-base font-bold leading-none tabular-nums">{count}</span>
-            <span className="line-clamp-2 text-[10px] font-semibold leading-tight">{stage.label}</span>
+            <span className="font-display text-xs font-bold leading-none tabular-nums">{count}</span>
+            <span className="whitespace-nowrap text-[10px] font-semibold leading-tight">{stage.label}</span>
           </button>;
         })}
       </div>
