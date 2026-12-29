@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { TrendingUp } from "lucide-react";
+import { ChevronDown, PackagePlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { SuggestedRestockRow } from "./types";
 
-const PREVIEW = 8;
+const PREVIEW = 6;
 
 /** Regularly bought products with no open order right now, shown first on the Buying Sheet. */
 export default function SuggestedRestockPanel({ rows }: { rows: SuggestedRestockRow[] }) {
@@ -11,35 +12,45 @@ export default function SuggestedRestockPanel({ rows }: { rows: SuggestedRestock
   if (!rows.length) return null;
   const shown = showAll ? rows : rows.slice(0, PREVIEW);
   return (
-    <section aria-label="Suggested restock" className="overflow-hidden rounded-xl border-2 border-primary/40 bg-card shadow-sm">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-primary/20 bg-primary/10 px-4 py-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"><TrendingUp className="h-4 w-4" /></span>
+    <section aria-label="Suggested restock" className="overflow-hidden rounded-xl border border-primary/35 bg-card shadow-sm">
+      <header className="flex items-center gap-3 border-b border-border px-3 py-2.5 sm:px-4">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary"><PackagePlus className="h-4 w-4" /></span>
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-base font-bold leading-tight">Suggested restock</h2>
-          <p className="text-xs text-muted-foreground">Bought in at least 2 of the last 3 months and not on any open order.</p>
+          <div className="flex items-baseline gap-2">
+            <h2 className="font-display text-sm font-bold">Suggested restock</h2>
+            <span className="rounded-md bg-primary px-1.5 py-0.5 text-[11px] font-bold leading-none tabular-nums text-primary-foreground">{rows.length}</span>
+          </div>
+          <p className="truncate text-[11px] text-muted-foreground">Regular buys with no open customer order · bought in 2+ of the last 3 months</p>
         </div>
-        <span className="font-display text-2xl font-bold tabular-nums text-primary">{rows.length}</span>
+      </header>
+
+      <div className="hidden grid-cols-[minmax(0,1fr)_92px_86px_72px_96px] gap-3 border-b border-border bg-muted/35 px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground md:grid">
+        <span>Product</span><span>Months</span><span className="text-right">Avg / month</span><span className="text-right">Orders</span><span className="text-right">Last bought</span>
       </div>
-      <ul className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-4">
+
+      <ul className="divide-y divide-border">
         {shown.map(row => (
-          <li key={row.rowKey} className="flex items-center gap-3 bg-card px-4 py-3">
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold" title={row.itemName}>{row.itemName}</span>
-              <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">{row.sku}</span>
-              <span className="mt-1 block text-[11px] text-muted-foreground">
-                {row.monthsAppeared}/3 months · {row.totalOrders} order{row.totalOrders === 1 ? "" : "s"}{row.lastOrderedDate && ` · last ${new Date(row.lastOrderedDate).toLocaleDateString()}`}
-              </span>
+          <li key={row.rowKey} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 transition-colors hover:bg-muted/30 sm:px-4 md:grid-cols-[minmax(0,1fr)_92px_86px_72px_96px]">
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-medium" title={row.itemName}>{row.itemName}</span>
+              <span className="block truncate font-mono text-[10px] text-muted-foreground">{row.sku}</span>
             </span>
-            <span className="shrink-0 text-right">
-              <span className="block font-display text-xl font-bold leading-none tabular-nums text-primary">{row.avgMonthlyQty}</span>
-              <span className="mt-1 block text-[10px] font-semibold uppercase text-muted-foreground">per month</span>
+            <span className="order-3 col-span-2 flex items-center gap-1 md:order-none md:col-span-1" aria-label={`Bought in ${row.monthsAppeared} of 3 months`}>
+              {[0, 1, 2].map(index => <span key={index} className={cn("h-1.5 w-5 rounded-full", index < row.monthsAppeared ? "bg-primary" : "bg-muted")} />)}
+              <span className="ml-1 text-[10px] text-muted-foreground md:hidden">{row.totalOrders} order{row.totalOrders === 1 ? "" : "s"}{row.lastOrderedDate && ` · last ${new Date(row.lastOrderedDate).toLocaleDateString()}`}</span>
             </span>
+            <span className="text-right"><span className="font-display text-base font-bold tabular-nums text-primary">{row.avgMonthlyQty}</span><span className="ml-1 text-[10px] text-muted-foreground md:hidden">/mo</span></span>
+            <span className="hidden text-right text-xs tabular-nums text-muted-foreground md:block">{row.totalOrders}</span>
+            <span className="hidden text-right text-xs tabular-nums text-muted-foreground md:block">{row.lastOrderedDate ? new Date(row.lastOrderedDate).toLocaleDateString() : "—"}</span>
           </li>
         ))}
       </ul>
+
       {rows.length > PREVIEW && (
-        <div className="border-t border-border p-2 text-center">
-          <Button variant="ghost" size="sm" onClick={() => setShowAll(value => !value)}>{showAll ? "Show fewer" : `Show all ${rows.length} suggestions`}</Button>
+        <div className="border-t border-border px-2 py-1.5">
+          <Button variant="ghost" size="sm" className="h-8 w-full text-xs" onClick={() => setShowAll(value => !value)}>
+            {showAll ? "Show fewer" : `Show all ${rows.length} suggestions`}<ChevronDown className={cn("ml-1 h-3.5 w-3.5 transition-transform", showAll && "rotate-180")} />
+          </Button>
         </div>
       )}
     </section>
