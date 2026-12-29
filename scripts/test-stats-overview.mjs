@@ -78,3 +78,19 @@ test('age bands have exact boundaries and preserve unknown dates separately', ()
   assert.equal(result.aging.reduce((sum, b) => sum + b.count, 0), result.open.count);
   assert.equal(result.aging.reduce((sum, b) => sum + b.value, 0), result.open.value);
 });
+
+test('turnaround insights use valid completion durations and nearest-rank p90', () => {
+  assert.equal(stats.period.medianTurnaroundDays, 4);
+  assert.equal(stats.period.p90TurnaroundDays, 6);
+  assert.equal(stats.period.turnaroundSample, 2);
+  const result = buildStatsOverview([order('BAD', { status: 'completed', completed_date: '2026-12-01T08:00:00Z' })], [], range, now);
+  assert.equal(result.period.medianTurnaroundDays, null);
+  assert.equal(result.period.p90TurnaroundDays, null);
+  assert.equal(result.period.turnaroundSample, 0);
+});
+
+test('client exposure uses only open order values and flags urgent unassigned work', () => {
+  assert.deepEqual(Array.from(stats.clientExposure, c => [c.companyId, c.orders, c.value, c.longWaiting]), [['c1', 2, 1500, 1]]);
+  const result = buildStatsOverview([order('URGENT', { urgency: 'high', total_amount: 750 }), order('ASSIGNED', { urgency: 'urgent', assigned_to: 'u1' })], [], range, now);
+  assert.equal(result.open.urgentUnassigned, 1);
+});

@@ -101,178 +101,107 @@ export default function StatsPage() {
     { label: "Invoiced, to deliver", value: overview.pipeline.readyToDeliver, tone: "bg-success" },
   ];
   const chart = overview.weekly.map((week) => ({ week: format(new Date(week.start), "d MMM"), Received: week.received, Completed: week.completed }));
-  const maxClientValue = Math.max(1, ...overview.clients.map((client) => client.value));
   const maxWorkload = Math.max(1, ...overview.workload.map((entry) => entry.open));
 
+  const backlogChange = overview.period.received - overview.period.completed;
+  const waitingShare = overview.open.count ? Math.round(overview.open.waitingLong / overview.open.count * 100) : 0;
+  const bottleneck = [...stages].sort((a, b) => b.value - a.value)[0];
+  const lateWorkshop = ops ? ops.sharpeningLate + ops.repairsLate + ops.fabricationLate : null;
+
   return (
-    <div className="aleph-page-workspace space-y-4 pb-8">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">Stats</h1>
-          <p className="mt-0.5 text-xs text-muted-foreground">{format(from, "d MMM yyyy")} – {format(to, "d MMM yyyy")}</p>
-        </div>
+    <div className="aleph-page-workspace min-w-0 space-y-4 pb-8">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <div><h1 className="font-display text-xl font-bold tracking-tight">Stats</h1><p className="text-xs text-muted-foreground">Management overview · {format(from, "d MMM")} – {format(to, "d MMM yyyy")}</p></div>
         <div className="flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label="Period" className="flex rounded-lg border border-border bg-muted/40 p-1">
-            {PRESETS.map((option) => (
-              <button key={option.key} type="button" role="tab" aria-selected={preset === option.key} onClick={() => setPreset(option.key)}
-                className={cn("rounded-md px-3 py-1.5 text-xs font-semibold transition", preset === option.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                {option.label}
-              </button>
-            ))}
+          <div role="tablist" aria-label="Period" className="flex rounded-md border border-border p-0.5">
+            {PRESETS.map((option) => <button key={option.key} type="button" role="tab" aria-selected={preset === option.key} onClick={() => setPreset(option.key)} className={cn("rounded px-3 py-1.5 text-xs font-semibold transition", preset === option.key ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground")}>{option.label}</button>)}
           </div>
+          <Button size="sm" variant="outline" aria-label="Refresh statistics" disabled={orders.isFetching || operations.isFetching} onClick={() => { void orders.refetch(); void operations.refetch(); }}><RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", (orders.isFetching || operations.isFetching) && "animate-spin")} />Refresh data</Button>
           <ReportGenerator />
         </div>
       </header>
 
-      <AISummary overview={overview} operations={ops} periodLabel={PRESETS.find((option) => option.key === preset)!.label} company={company} />
-
-      <section aria-label="Right now">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Right now</h2>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
-          <Tile label="Open orders" value={overview.open.count} hint={`${money(overview.open.value)} in value`} />
-          <Tile label={`Waiting over ${LONG_WAIT_DAYS} days`} value={overview.open.waitingLong} alert={overview.open.waitingLong > 0} hint="open orders" />
-          <Tile label="Urgent orders" value={overview.open.urgent} alert={overview.open.urgent > 0} hint="still open" />
-          <Tile label="Units still to buy" value={overview.pipeline.awaitingStock} alert={overview.pipeline.awaitingStock > 0} hint="not on any PO yet" />
-          <Tile label="Units to invoice" value={overview.pipeline.toInvoice} hint="in stock, not invoiced" />
-          <Tile label="Stops to do" value={ops ? ops.collections + ops.deliveries : "–"} hint={ops ? `${ops.collections} collections · ${ops.deliveries} deliveries` : operations.isError ? "could not load" : "loading…"} />
-        </div>
+      <section aria-label="Business snapshot" className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+        <Tile label="Open order value" value={money(overview.open.value)} hint={`${overview.open.count} active orders · all ages`} />
+        <Tile label="Long-waiting orders" value={overview.open.waitingLong} alert={overview.open.waitingLong > 0} hint={`${waitingShare}% of active work · over ${LONG_WAIT_DAYS} days old`} />
+        <Tile label="Completed this period" value={overview.period.completed} hint={`${money(overview.period.completedValue)} saved order value`} />
+        <Tile label="Backlog movement" value={`${backlogChange > 0 ? "+" : ""}${backlogChange}`} alert={backlogChange > 0} hint={backlogChange > 0 ? "More received than completed" : backlogChange < 0 ? "More completed than received" : "Received and completed are balanced"} />
       </section>
 
-      <section aria-label="This period">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Last {PRESETS.find((option) => option.key === preset)!.label}</h2>
-        <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-          <Tile label="Orders received" value={overview.period.received} hint={`${money(overview.period.receivedValue)} in value`} />
-          <Tile label="Orders completed" value={overview.period.completed} hint={overview.period.received ? `${Math.round((overview.period.completed / overview.period.received) * 100)}% of orders received` : "no orders received"} />
-          <Tile label="Average turnaround" value={overview.period.avgTurnaroundDays === null ? "–" : `${overview.period.avgTurnaroundDays} days`} hint="order received to completed" />
-          <Tile label="Backlog change" value={`${overview.period.received - overview.period.completed > 0 ? "+" : ""}${overview.period.received - overview.period.completed}`} alert={overview.period.received - overview.period.completed > 0} hint="received minus completed" />
-        </div>
-      </section>
-
-      <section aria-label="Management priorities">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Management priorities</h2>
-        <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-          <Tile label="Orders without an owner" value={overview.open.unassigned} alert={overview.open.unassigned > 0} hint={`${money(overview.open.unassignedValue)} in open order value`} />
-          <Tile label="Value waiting over 7 days" value={money(overview.open.waitingValue)} alert={overview.open.waitingValue > 0} hint="saved value of long-waiting orders" />
-          <Tile label="Completed order value" value={money(overview.period.completedValue)} hint="completed in the selected period · not profit" />
-          <Tile label="Overdue workshop work" value={ops ? ops.sharpeningLate + ops.repairsLate + ops.fabricationLate : "–"} alert={!!ops && ops.sharpeningLate + ops.repairsLate + ops.fabricationLate > 0} hint={ops ? "past their saved due date" : operations.isError ? "could not load" : "loading…"} />
-        </div>
-      </section>
-
-      <Panel title="Open order age & value">
-        <p className="-mt-1 mb-3 text-xs text-muted-foreground">Age since the order was created, not a promised delivery date. Values use saved order totals, not revenue or profit.</p>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-          {overview.aging.map((band) => (
-            <div key={band.label} className={cn("rounded-lg border p-3", band.min >= 15 && band.count > 0 ? "border-destructive/30 bg-destructive/5" : "border-border bg-muted/20")}>
-              <p className="text-xs text-muted-foreground">{band.label}</p>
-              <p className="mt-1 text-lg font-bold tabular-nums">{band.count.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">orders</span></p>
-              <p className="text-xs font-medium tabular-nums">{money(band.value)}</p>
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-4">
+          <Panel title="Attention first">
+            <p className="-mt-2 mb-3 text-xs text-muted-foreground">Priorities from the current records — no AI guesswork.</p>
+            <div className="divide-y divide-border">
+              <Insight label="Assign outstanding ownership" value={`${overview.open.unassigned} orders`} detail={`${money(overview.open.unassignedValue)} without an owner; ${overview.open.urgentUnassigned} are urgent.`} alert={overview.open.unassigned > 0} />
+              <Insight label="Follow up long-waiting work" value={money(overview.open.waitingValue)} detail={`${overview.open.waitingLong} orders are more than ${LONG_WAIT_DAYS} days old. Age is not a missed delivery promise.`} alert={overview.open.waitingLong > 0} />
+              <Insight label="Clear the largest unit queue" value={pipelineTotal ? bottleneck.label : "No queue"} detail={pipelineTotal ? `${bottleneck.value.toLocaleString()} units — ${Math.round(bottleneck.value / pipelineTotal * 100)}% of outstanding units. Unit counts do not measure work effort.` : "No outstanding units in the loaded open orders."} />
+              <Insight label="Review overdue workshop jobs" value={lateWorkshop === null ? "Unavailable" : `${lateWorkshop} jobs`} detail={ops ? `${ops.sharpeningLate} sharpening · ${ops.repairsLate} repairs · ${ops.fabricationLate} fabrication, past their saved due dates.` : "Workshop figures are loading or could not be read."} alert={!!lateWorkshop} />
             </div>
-          ))}
-        </div>
-      </Panel>
+          </Panel>
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <Panel title="Orders received and completed each week">
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chart} barGap={2}>
+          <Panel title="Order flow & turnaround">
+            <div className="grid grid-cols-2 gap-x-5 gap-y-3 border-b border-border pb-3 sm:grid-cols-4">
+              <MiniStat label="Received" value={overview.period.received} hint={money(overview.period.receivedValue)} />
+              <MiniStat label="Completed" value={overview.period.completed} hint={money(overview.period.completedValue)} />
+              <MiniStat label="Typical turnaround" value={overview.period.medianTurnaroundDays === null ? "–" : `${overview.period.medianTurnaroundDays}d`} hint="Median completion time" />
+              <MiniStat label="90% completed within" value={overview.period.p90TurnaroundDays === null ? "–" : `${overview.period.p90TurnaroundDays}d`} hint={`${overview.period.turnaroundSample} valid durations`} />
+            </div>
+            <div className="mt-3 h-48">
+              <ResponsiveContainer width="100%" height="100%"><BarChart data={chart} barGap={3}>
                 <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
-                <XAxis dataKey="week" axisLine={false} tickLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} />
-                <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={28} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} />
-                <Tooltip cursor={{ fill: "hsl(var(--muted) / 0.5)" }} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }} />
-                <Bar dataKey="Received" fill="hsl(var(--muted-foreground) / 0.45)" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="Completed" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 flex gap-4 text-[11px] text-muted-foreground">
-            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-muted-foreground/45" />Received</span>
-            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-primary" />Completed</span>
-          </div>
-        </Panel>
+                <XAxis dataKey="week" axisLine={false} tickLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 10 }} />
+                <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={28} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 10 }} />
+                <Tooltip cursor={{ fill: "hsl(var(--muted) / 0.5)" }} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 6, fontSize: 12 }} />
+                <Bar dataKey="Received" fill="hsl(var(--muted-foreground) / 0.4)" radius={[3, 3, 0, 0]} /><Bar dataKey="Completed" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
+              </BarChart></ResponsiveContainer>
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground"><span>Weekly: Received / Completed</span><span>Average turnaround: {overview.period.avgTurnaroundDays ?? "–"} days</span></div>
+            <p className="mt-2 text-[10px] text-muted-foreground">Completions can include older orders; this is not a completion rate for the received orders. Values are saved totals, not revenue or profit.</p>
+          </Panel>
 
-        <Panel title="Where open order units are">
-          {pipelineTotal === 0 ? <Empty>No open order units.</Empty> : (
-            <ul className="space-y-3">
-              {stages.map((stage) => (
-                <li key={stage.label}>
-                  <div className="flex items-baseline justify-between gap-2 text-xs"><span>{stage.label}</span><span className="font-semibold tabular-nums">{stage.value.toLocaleString()}</span></div>
-                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted"><div className={cn("h-full rounded-full", stage.tone)} style={{ width: `${(stage.value / pipelineTotal) * 100}%` }} /></div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </div>
+          <Panel title="Clients with the most open order value">
+            {overview.clientExposure.length === 0 ? <Empty>No open orders.</Empty> : <div className="divide-y divide-border">
+              {overview.clientExposure.map((client, index) => <div key={client.companyId ?? "none"} className="flex items-center gap-3 py-2.5 text-xs"><span className="w-5 text-muted-foreground tabular-nums">{String(index + 1).padStart(2, "0")}</span><div className="min-w-0 flex-1"><p className="truncate font-semibold">{company(client.companyId)}</p><p className="mt-0.5 text-muted-foreground">{client.orders} open · {client.longWaiting} over 7 days old</p></div><span className="shrink-0 font-semibold tabular-nums">{money(client.value)}</span></div>)}
+            </div>}
+          </Panel>
+          <AISummary overview={overview} operations={ops} periodLabel={PRESETS.find((option) => option.key === preset)!.label} company={company} />
+        </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        <Panel title="Longest-waiting open orders">
-          {overview.open.oldest.length === 0 ? <Empty>No open orders.</Empty> : (
-            <ul className="divide-y divide-border">
-              {overview.open.oldest.map((order) => (
-                <li key={order.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                  <span className="min-w-0"><span className="block truncate font-semibold">{order.orderNumber}</span><span className="block truncate text-xs text-muted-foreground">{company(order.companyId)}</span></span>
-                  <span className={cn("shrink-0 rounded px-2 py-0.5 text-xs font-semibold tabular-nums", order.daysOpen > LONG_WAIT_DAYS ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>{order.daysOpen} day{order.daysOpen === 1 ? "" : "s"}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-
-        <Panel title="Top clients by order value">
-          {overview.clients.length === 0 ? <Empty>No orders received in this period.</Empty> : (
-            <ul className="space-y-3">
-              {overview.clients.map((client) => (
-                <li key={client.companyId ?? "none"}>
-                  <div className="flex items-baseline justify-between gap-2 text-xs"><span className="truncate font-medium">{company(client.companyId)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{client.orders} order{client.orders === 1 ? "" : "s"} · <span className="font-semibold text-foreground">{money(client.value)}</span></span></div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary/70" style={{ width: `${(client.value / maxClientValue) * 100}%` }} /></div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-3">
-        <Panel title="Workshop">
-          {!ops ? <Empty>{operations.isError ? "Could not load workshop figures." : "Loading…"}</Empty> : (
-            <ul className="divide-y divide-border text-sm">
-              <CountRow label="Sharpening jobs open" value={ops.sharpening} late={ops.sharpeningLate} />
-              <CountRow label="Repairs open" value={ops.repairs} late={ops.repairsLate} />
-              <CountRow label="Fabrication projects open" value={ops.fabrication} late={ops.fabricationLate} />
-            </ul>
-          )}
-        </Panel>
-        <Panel title="Collections & deliveries">
-          {!ops ? <Empty>{operations.isError ? "Could not load dispatch figures." : "Loading…"}</Empty> : (
-            <ul className="divide-y divide-border text-sm">
-              <CountRow label="Supplier collections to do" value={ops.collections} />
-              <CountRow label="Client deliveries to do" value={ops.deliveries} />
-              <CountRow label="Routes in progress" value={ops.routes} />
-              <li className="py-2 text-xs text-muted-foreground">Zoho last fully checked {ops.zohoCheckedAt ? format(new Date(ops.zohoCheckedAt), "d MMM yyyy HH:mm") : "never"}</li>
-            </ul>
-          )}
-        </Panel>
-        <Panel title="Open orders per person">
-          {overview.workload.length === 0 ? <Empty>No open orders.</Empty> : (
-            <ul className="space-y-3">
-              {overview.workload.map((entry) => (
-                <li key={entry.userId ?? "none"}>
-                  <div className="flex items-baseline justify-between gap-2 text-xs"><span className="truncate font-medium">{entry.userId ? people.get(entry.userId) ?? "Team member" : "Not assigned"}</span><span className="font-semibold tabular-nums">{entry.open}</span></div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className={cn("h-full rounded-full", entry.userId ? "bg-primary/70" : "bg-warning")} style={{ width: `${(entry.open / maxWorkload) * 100}%` }} /></div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
+        <div className="min-w-0 space-y-4">
+          <Panel title="Outstanding units">
+            {pipelineTotal === 0 ? <Empty>No open order units.</Empty> : <ul className="space-y-3">{stages.map((stage) => <li key={stage.label}><div className="flex justify-between gap-2 text-xs"><span>{stage.label}</span><span className="font-semibold tabular-nums">{stage.value.toLocaleString()}</span></div><div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"><div className={cn("h-full rounded-full", stage.tone)} style={{ width: `${stage.value / pipelineTotal * 100}%` }} /></div></li>)}</ul>}
+          </Panel>
+          <Panel title="Open order age & value">
+            <div className="divide-y divide-border">{overview.aging.map((band) => <div key={band.label} className="flex items-center justify-between gap-2 py-2 text-xs"><span className="text-muted-foreground">{band.label}</span><span className={cn("tabular-nums", band.min >= 15 && band.count > 0 && "text-destructive")}><strong>{band.count}</strong> orders · {money(band.value)}</span></div>)}</div>
+            <p className="mt-2 text-[10px] text-muted-foreground">Age since creation, not the promised delivery date.</p>
+          </Panel>
+          <Panel title="Longest-waiting orders">
+            {overview.open.oldest.length === 0 ? <Empty>No open orders.</Empty> : <ul className="divide-y divide-border">{overview.open.oldest.slice(0, 5).map((order) => <li key={order.id} className="flex items-center justify-between gap-2 py-2 text-xs"><span className="min-w-0"><span className="block truncate font-semibold">{order.orderNumber}</span><span className="block truncate text-muted-foreground">{company(order.companyId)}</span></span><span className="shrink-0 font-semibold tabular-nums">{order.daysOpen}d</span></li>)}</ul>}
+          </Panel>
+          <Panel title="Workshop & dispatch">
+            {!ops ? <Empty>{operations.isError ? "Could not load operational figures." : "Loading…"}</Empty> : <ul className="divide-y divide-border text-xs"><CountRow label="Sharpening open" value={ops.sharpening} late={ops.sharpeningLate} /><CountRow label="Repairs open" value={ops.repairs} late={ops.repairsLate} /><CountRow label="Fabrication open" value={ops.fabrication} late={ops.fabricationLate} /><CountRow label="Collections to do" value={ops.collections} /><CountRow label="Deliveries to do" value={ops.deliveries} /><CountRow label="Active saved routes" value={ops.routes} /></ul>}
+            {ops && <p className="mt-3 border-t border-border pt-2 text-[10px] text-muted-foreground">Zoho last checked: {ops.zohoCheckedAt ? format(new Date(ops.zohoCheckedAt), "d MMM yyyy HH:mm") : "No successful check saved"}</p>}
+          </Panel>
+          <Panel title="Team order workload">
+            {overview.workload.length === 0 ? <Empty>No open orders.</Empty> : <ul className="space-y-2.5">{overview.workload.map((entry) => <li key={entry.userId ?? "none"}><div className="flex justify-between gap-2 text-xs"><span className="truncate">{entry.userId ? people.get(entry.userId) ?? "Team member" : "Not assigned"}</span><strong>{entry.open}</strong></div><div className="mt-1 h-1 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary/70" style={{ width: `${entry.open / maxWorkload * 100}%` }} /></div></li>)}</ul>}
+          </Panel>
+        </div>
       </div>
     </div>
   );
 }
 
+function Insight({ label, value, detail, alert }: { label: string; value: string; detail: string; alert?: boolean }) {
+  return <div className="flex gap-3 py-3"><span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", alert ? "bg-destructive" : "bg-primary")} /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><h3 className="text-xs font-semibold">{label}</h3><span className={cn("text-xs font-bold tabular-nums", alert && "text-destructive")}>{value}</span></div><p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{detail}</p></div></div>;
+}
+function MiniStat({ label, value, hint }: { label: string; value: string | number; hint: string }) {
+  return <div><p className="text-[10px] text-muted-foreground">{label}</p><p className="mt-1 text-xl font-bold tabular-nums">{value}</p><p className="text-[10px] text-muted-foreground">{hint}</p></div>;
+}
+
 function Tile({ label, value, hint, alert }: { label: string; value: string | number; hint?: string; alert?: boolean }) {
   return (
-    <div className={cn("rounded-xl border bg-card p-3", alert ? "border-destructive/40" : "border-border")}>
+    <div className={cn("rounded-md border bg-card px-4 py-3", alert ? "border-destructive/40" : "border-border")}>
       <p className="text-[11px] font-medium text-muted-foreground">{label}</p>
       <p className={cn("mt-1 font-display text-2xl font-bold leading-none tabular-nums", alert && "text-destructive")}>{typeof value === "number" ? value.toLocaleString() : value}</p>
       {hint && <p className="mt-1.5 truncate text-[11px] text-muted-foreground">{hint}</p>}
@@ -281,7 +210,7 @@ function Tile({ label, value, hint, alert }: { label: string; value: string | nu
 }
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
-  return <section className="rounded-xl border border-border bg-card p-4"><h2 className="mb-3 text-sm font-semibold">{title}</h2>{children}</section>;
+  return <section className="min-w-0 rounded-md border border-border bg-card p-4"><h2 className="mb-3 text-sm font-semibold">{title}</h2>{children}</section>;
 }
 
 function Empty({ children }: { children: React.ReactNode }) {

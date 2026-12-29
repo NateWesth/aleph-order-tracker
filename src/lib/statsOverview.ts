@@ -51,6 +51,17 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
   const turnarounds = completed
     .map((order) => (time(order.completed_date) - time(order.created_at)) / DAY)
     .filter((days) => Number.isFinite(days) && days >= 0);
+  const sortedTurnarounds = [...turnarounds].sort((a, b) => a - b);
+  const median = sortedTurnarounds.length ? (sortedTurnarounds[Math.floor((sortedTurnarounds.length - 1) / 2)] + sortedTurnarounds[Math.ceil((sortedTurnarounds.length - 1) / 2)]) / 2 : null;
+  const clientExposure = new Map<string, { companyId: string | null; orders: number; value: number; longWaiting: number }>();
+  for (const order of open) {
+    const key = order.company_id ?? "";
+    const entry = clientExposure.get(key) ?? { companyId: order.company_id, orders: 0, value: 0, longWaiting: 0 };
+    entry.orders += 1;
+    entry.value += Number(order.total_amount) || 0;
+    if (daysOpen(order) > LONG_WAIT_DAYS) entry.longWaiting += 1;
+    clientExposure.set(key, entry);
+  }
 
   const weeks = Math.min(12, Math.max(4, Math.ceil((to - from) / (7 * DAY))));
   const firstWeek = weekStart(to) - (weeks - 1) * 7 * DAY;
@@ -112,6 +123,7 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
       unassigned: unassigned.length,
       unassignedValue: unassigned.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
       waitingValue: open.filter((order) => daysOpen(order) > LONG_WAIT_DAYS).reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      urgentUnassigned: unassigned.filter((order) => ["urgent", "critical", "high"].includes((order.urgency ?? "").toLowerCase())).length,
       oldest: Array.from(open)
         .sort((a, b) => daysOpen(b) - daysOpen(a) || a.order_number.localeCompare(b.order_number))
         .slice(0, 8)
@@ -123,10 +135,14 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
       completed: completed.length,
       receivedValue: received.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
       completedValue: completed.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      medianTurnaroundDays: median === null ? null : Math.round(median * 10) / 10,
+      turnaroundSample: turnarounds.length,
+      p90TurnaroundDays: sortedTurnarounds.length ? Math.round(sortedTurnarounds[Math.ceil(sortedTurnarounds.length * 0.9) - 1] * 10) / 10 : null,
       avgTurnaroundDays: turnarounds.length ? Math.round((turnarounds.reduce((a, b) => a + b, 0) / turnarounds.length) * 10) / 10 : null,
     },
     weekly,
     clients: Array.from(clients.values()).sort((a, b) => b.value - a.value || b.orders - a.orders).slice(0, 6),
+    clientExposure: Array.from(clientExposure.values()).sort((a, b) => b.value - a.value || b.orders - a.orders).slice(0, 6),
     workload: Array.from(workload.values()).sort((a, b) => b.open - a.open),
   };
 }
