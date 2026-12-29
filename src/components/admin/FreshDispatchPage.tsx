@@ -6,6 +6,7 @@ import {useAuth} from "@/contexts/AuthContext";
 import {useLiveData} from "@/hooks/useLiveData";
 import {useDraftRecovery} from "@/hooks/useDraftRecovery";
 import {readAllRows} from "@/lib/readAllRows";
+import {readRowsByIds} from "@/lib/readRowsByIds";
 import {DISPATCH_FIELDS,DISPATCH_START,isActiveDispatch,canMarkOnRoute,canMoveDispatch,lineRemaining,remainingUnits,type DispatchDocument} from "@/lib/dispatchDocuments";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
@@ -43,7 +44,7 @@ export default function FreshDispatchPage(){
  },[]);
  const mounted=useRef(true),syncLock=useRef(false),readVersion=useRef(0);
  const [commentCounts,setCommentCounts]=useState<Record<string,number>>({});const commentsSeen=useCommentsSeen();
- useEffect(()=>{const ids=docs.map(d=>d.id);if(!ids.length)return;let on=true;void supabase.from("entity_comments").select("entity_type,entity_id").in("entity_id",ids).then(({data})=>{if(!on||!data)return;const m:Record<string,number>={};for(const r of data as {entity_type:string;entity_id:string}[]){const k=r.entity_type+":"+r.entity_id;m[k]=(m[k]||0)+1;}setCommentCounts(m);});return()=>{on=false;};},[docs,selected]);
+ useEffect(()=>{const ids=docs.map(d=>d.id);if(!ids.length)return;let on=true;/* Batched: one request with every stop id exceeds the URL limit and is rejected. */void readRowsByIds<{entity_type:string;entity_id:string}>(ids,(batch,from,to)=>supabase.from("entity_comments").select("entity_type,entity_id").in("entity_id",batch).order("id").range(from,to)).then(data=>{if(!on)return;const m:Record<string,number>={};for(const r of data){const k=r.entity_type+":"+r.entity_id;m[k]=(m[k]||0)+1;}setCommentCounts(m);}).catch(error=>console.error("Comment counts could not be loaded:",error));return()=>{on=false;};},[docs,selected]);
  const load=useCallback(async()=>{
   const version=++readVersion.current;
   try{
