@@ -1,4 +1,5 @@
 import { readStock } from '../_shared/inventory.ts'
+import { normalizePONumber, poReferenceKeys } from '../_shared/po-number.ts'
 
 const BUYING_CACHE_ID = 'buying-sheet'
 const PO_CACHE_ID = '00000000-0000-0000-0000-000000000003'
@@ -304,9 +305,41 @@ async function updateCachesFromPurchaseOrderUnlocked(supabase: any, previous: an
   const id = String(purchaseOrder.purchaseorder_id || '')
   const withoutCurrent = purchaseOrders.filter((po: any) => String(po.purchaseOrderId) !== id)
   const normalized = normalizePurchaseOrder(purchaseOrder)
-  if (normalized) withoutCurrent.push(normalized)
+  // A supplier invoice matched by PO number stays matched when Zoho resends the PO.
+  const matchedBill = purchaseOrders.find((po: any) => String(po.purchaseOrderId) === id)?.matchedBill
+  if (normalized) withoutCurrent.push(matchedBill ? { ...normalized, matchedBill } : normalized)
   withoutCurrent.sort((a: any, b: any) => String(b.date).localeCompare(String(a.date)))
   await supabase.from('po_tracking_cache').upsert({ id: PO_CACHE_ID, payload: withoutCurrent, fetched_at: now })
+}
+
+/**
+ * A captured supplier invoice that quotes a purchase-order number (with or
+ * without the dash) completes that purchase order in the tracker straight away.
+ */
+export async function markPurchaseOrdersInvoiced(supabase: any, bill: any) {
+  const status = String(bill?.status || '').toLowerCase()
+  if (status === 'void' || status === 'cancelled') return 0
+  const keys = new Set([
+    ...poReferenceKeys(bill?.reference_number),
+    ...(Array.isArray(bill?.purchaseorders) ? bill.purchaseorders : []).map((po: any) => normalizePONumber(po?.purchaseorder_number)),
+  ].filter(Boolean))
+  if (!keys.size) return 0
+  return withCacheMutationLock(supabase, async () => {
+    const { data: poRow, error } = await supabase.from('po_tracking_cache').select('payload').eq('id', PO_CACHE_ID).maybeSingle()
+    if (error) throw error
+    if (!Array.isArray(poRow?.payload)) return 0
+    let matched = 0
+    const payload = poRow.payload.map((po: any) => {
+      if (po.matchedBill || !keys.has(normalizePONumber(po.purchaseOrderNumber))) return po
+      matched += 1
+      return { ...po, matchedBill: String(bill.bill_number || bill.bill_id || 'Supplier invoice') }
+    })
+    if (matched) {
+      const { error: saveError } = await supabase.from('po_tracking_cache').upsert({ id: PO_CACHE_ID, payload, fetched_at: new Date().toISOString() })
+      if (saveError) throw saveError
+    }
+    return matched
+  })
 }
 
 export async function updateCachesFromPurchaseOrder(supabase: any, previous: any, purchaseOrder: any) {

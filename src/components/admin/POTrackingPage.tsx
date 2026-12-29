@@ -4,12 +4,6 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import {
   Table,
   TableBody,
@@ -24,19 +18,18 @@ import {
   Search,
   Truck,
   Package,
-  FileText,
   Mail,
   RefreshCw,
+  CheckCircle2,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { OrderWithCompany } from "@/components/orders/types/orderTypes";
 import OrderDetailsDialog from "@/components/orders/components/OrderDetailsDialog";
-import PageHeader from "@/components/ui/PageHeader";
 import { getPurchaseOrderLineDisplayName, getPurchaseOrderLineSecondaryName } from "@/lib/itemDisplay";
 import { cn } from "@/lib/utils";
-import { applyLocalPOCollectionProgress } from "@/lib/poTracking";
+import { applyLocalPOCollectionProgress, normalizePONumber, poProgress, type POProgress } from "@/lib/poTracking";
 import { createSavedSnapshotReader, PO_SNAPSHOT_ID } from "@/lib/savedSnapshot";
 
 interface POLine {
@@ -64,6 +57,7 @@ interface ZohoPO {
   total: number;
   outstandingValue: number;
   lines: POLine[];
+  matchedBill?: string | null;
 }
 
 interface LinkedOrderRef {
@@ -93,7 +87,8 @@ export default function POTrackingPage() {
   const [linkedOrders, setLinkedOrders] = useState<Record<string, LinkedOrderRef[]>>({});
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  const [openVendors, setOpenVendors] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<"open" | "complete">("open");
+  const [completeLimit, setCompleteLimit] = useState(40);
   const [selectedVendor, setSelectedVendor] = useState<string | null>(null);
   const [openPOs, setOpenPOs] = useState<Set<string>>(new Set());
   const [selectedOrder, setSelectedOrder] = useState<OrderWithCompany | null>(null);
@@ -184,7 +179,7 @@ export default function POTrackingPage() {
     links.forEach((link) => {
       const order = orderMap.get(link.order_id);
       if (!order) return;
-      const key = (link.purchase_order_number || "").trim().toUpperCase();
+      const key = normalizePONumber(link.purchase_order_number);
       if (!key) return;
       if (!map[key]) map[key] = [];
       if (map[key].some((o) => o.orderId === order.id)) return;
@@ -263,9 +258,6 @@ export default function POTrackingPage() {
         setSyncMessage("The saved Zoho snapshot is stale; updating it in the background…");
         window.setTimeout(() => void refreshFromZoho(), 0);
       }
-      // Large accounts previously mounted every vendor, PO and line on first paint.
-      // Expanding on demand keeps the initial web and mobile render fast.
-      setOpenVendors(new Set());
     } catch (error: any) {
       console.error("Error fetching PO tracking data:", error);
       toast({
@@ -313,17 +305,28 @@ export default function POTrackingPage() {
   };
 
   const displayPos = useMemo(
-    () => pos.map((po) => applyLocalPOCollectionProgress(po, collectionProgress[po.purchaseOrderId])),
+    () => pos.map((po) => {
+      const applied = applyLocalPOCollectionProgress(po, collectionProgress[po.purchaseOrderId]);
+      return { ...applied, progress: poProgress(applied) };
+    }),
     [pos, collectionProgress],
   );
 
+  const counts = useMemo(() => {
+    const next: Record<POProgress, number> = { awaiting: 0, partial: 0, complete: 0 };
+    displayPos.forEach((po) => { next[po.progress] += 1; });
+    return next;
+  }, [displayPos]);
+
   const vendorGroups = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
+    const termKey = normalizePONumber(term);
 
     const matches = (po: ZohoPO) => {
       if (!term) return true;
       return (
         po.purchaseOrderNumber.toLowerCase().includes(term) ||
+        (termKey.length >= 3 && normalizePONumber(po.purchaseOrderNumber).includes(termKey)) ||
         po.vendorName.toLowerCase().includes(term) ||
         po.lines.some(
           (l) =>
@@ -331,45 +334,44 @@ export default function POTrackingPage() {
             l.name.toLowerCase().includes(term) ||
             l.description.toLowerCase().includes(term)
         ) ||
-        (linkedOrders[po.purchaseOrderNumber.trim().toUpperCase()] || []).some((o) =>
+        (linkedOrders[normalizePONumber(po.purchaseOrderNumber)] || []).some((o) =>
           o.orderNumber.toLowerCase().includes(term) || o.companyName.toLowerCase().includes(term)
         )
       );
     };
 
-    const grouped = new Map<string, ZohoPO[]>();
-    displayPos.filter(matches).forEach((po) => {
-      const key = po.vendorName || "Unknown supplier";
-      grouped.set(key, [...(grouped.get(key) || []), po]);
-    });
+    const grouped = new Map<string, typeof displayPos>();
+    displayPos
+      .filter((po) => (view === "complete" ? po.progress === "complete" : po.progress !== "complete"))
+      .filter(matches)
+      .forEach((po) => {
+        const key = po.vendorName || "Unknown supplier";
+        grouped.set(key, [...(grouped.get(key) || []), po]);
+      });
 
     return [...grouped.entries()]
       .map(([vendorName, vendorPOs]) => ({
         vendorName,
         vendorEmail: vendorPOs.find((p) => p.vendorEmail)?.vendorEmail || "",
         pos: vendorPOs.sort((a, b) => (b.date || "").localeCompare(a.date || "")),
-        outstandingUnits: vendorPOs.reduce(
-          (sum, p) => sum + p.lines.reduce((s, l) => s + l.outstanding, 0),
-          0
-        ),
+        outstandingUnits: vendorPOs.reduce((sum, p) => sum + p.lines.reduce((s, l) => s + l.outstanding, 0), 0),
         outstandingValue: vendorPOs.reduce((sum, p) => sum + p.outstandingValue, 0),
       }))
-      .sort((a, b) => b.outstandingValue - a.outstandingValue);
-  }, [displayPos, searchTerm, linkedOrders]);
+      .sort((a, b) => b.pos.length - a.pos.length || a.vendorName.localeCompare(b.vendorName));
+  }, [displayPos, searchTerm, linkedOrders, view]);
 
   useEffect(() => {
-    if (vendorGroups.length === 0) {
-      setSelectedVendor(null);
-      return;
-    }
-
-    const nextVendor = vendorGroups.some((group) => group.vendorName === selectedVendor)
-      ? selectedVendor!
-      : vendorGroups[0].vendorName;
-
-    setSelectedVendor(nextVendor);
-    setOpenVendors(new Set([nextVendor]));
+    if (selectedVendor && !vendorGroups.some((group) => group.vendorName === selectedVendor)) setSelectedVendor(null);
   }, [vendorGroups, selectedVendor]);
+
+  const visiblePOs = useMemo(
+    () => vendorGroups
+      .filter((group) => !selectedVendor || group.vendorName === selectedVendor)
+      .flatMap((group) => group.pos)
+      .sort((a, b) => (b.date || "").localeCompare(a.date || "")),
+    [vendorGroups, selectedVendor],
+  );
+  const shownPOs = view === "complete" ? visiblePOs.slice(0, completeLimit) : visiblePOs;
 
   const toggle = (set: Set<string>, key: string, setter: (s: Set<string>) => void) => {
     const next = new Set(set);
@@ -395,257 +397,195 @@ export default function POTrackingPage() {
     setDetailsDialogOpen(true);
   };
 
-  const receiveBadge = (po: ZohoPO) => {
-    const received = po.lines.reduce((s, l) => s + l.quantityReceived, 0);
-    const ordered = po.lines.reduce((s, l) => s + l.quantity, 0);
-    if (received <= 0) return <Badge variant="outline">Awaiting stock</Badge>;
-    if (received < ordered) return <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-300">Partially received</Badge>;
-    return <Badge className="bg-cyan-100 text-cyan-800 dark:bg-cyan-900 dark:text-cyan-300">Received, unbilled</Badge>;
+  const progressBadge = (progress: POProgress) => {
+    if (progress === "complete") return <Badge className="border-transparent bg-success/15 text-success hover:bg-success/15"><CheckCircle2 className="mr-1 h-3 w-3" />Complete</Badge>;
+    if (progress === "partial") return <Badge className="border-transparent bg-warning/15 text-warning hover:bg-warning/15">Partly invoiced</Badge>;
+    return <Badge variant="outline">Awaiting stock</Badge>;
   };
-
-  const totalOutstandingUnits = displayPos.reduce(
-    (sum, p) => sum + p.lines.reduce((s, l) => s + l.outstanding, 0),
-    0
-  );
-  const totalOutstandingValue = displayPos.reduce((sum, p) => sum + p.outstandingValue, 0);
 
   if (loading) return <PageSkeleton variant="table" />;
 
-  return (
-    <div className="aleph-page-workspace aleph-po-workspace space-y-5">
-      <PageHeader
-        title="Outstanding Purchase Orders"
-        icon={FileText}
-        description={
-          fetchedAt
-            ? `Saved Zoho snapshot · updated ${format(new Date(fetchedAt), "dd MMM yyyy HH:mm")} · outstanding units use physical receipts`
-            : "No saved Zoho snapshot yet · use Update from Zoho"
-        }
-        stats={[
-          { label: "suppliers", value: vendorGroups.length, icon: Truck },
-          { label: "POs", value: pos.length, icon: FileText },
-          { label: `units · ${money(totalOutstandingValue)}`, value: totalOutstandingUnits, icon: Package },
-        ]}
-        toolbar={
-          <div className="flex w-full flex-col gap-2 sm:flex-row">
-            <div className="relative min-w-0 flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                aria-label="Search purchase orders"
-                placeholder="Search by supplier, PO number, SKU, item, or linked order..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Button type="button" variant="outline" disabled={refreshing} onClick={() => void refreshFromZoho()}>
-              <RefreshCw className={cn("mr-2 h-4 w-4", refreshing && "animate-spin")} />
-              {refreshing ? "Updating…" : "Update from Zoho"}
-            </Button>
-          </div>
-        }
-      />
+  const tabs: { id: "open" | "complete"; label: string; count: number }[] = [
+    { id: "open", label: "Awaiting stock", count: counts.awaiting + counts.partial },
+    { id: "complete", label: "Completed", count: counts.complete },
+  ];
 
-      {syncMessage && <p role="status" className="rounded-xl border border-border bg-card px-4 py-3 text-sm text-muted-foreground">{syncMessage}</p>}
+  return (
+    <div className="aleph-page-workspace aleph-po-workspace space-y-3">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="font-display text-xl font-bold tracking-tight">PO Tracking</h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {fetchedAt ? `Updated from Zoho ${format(new Date(fetchedAt), "dd MMM yyyy HH:mm")}` : "No saved Zoho update yet"}
+            {counts.partial > 0 && ` · ${counts.partial} partly invoiced`}
+          </p>
+        </div>
+        <Button type="button" size="sm" variant="outline" disabled={refreshing} onClick={() => void refreshFromZoho()}>
+          <RefreshCw className={cn("mr-2 h-4 w-4", refreshing && "animate-spin")} />
+          {refreshing ? "Updating…" : "Update from Zoho"}
+        </Button>
+      </header>
+
+      <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-2 sm:flex-row sm:items-center">
+        <div role="tablist" aria-label="Purchase order status" className="flex rounded-lg border border-border bg-muted/40 p-1">
+          {tabs.map((tab) => (
+            <button key={tab.id} type="button" role="tab" aria-selected={view === tab.id}
+              onClick={() => { setView(tab.id); setSelectedVendor(null); setCompleteLimit(40); }}
+              className={cn("flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition",
+                view === tab.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+              {tab.label}
+              <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums", view === tab.id ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>{tab.count}</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative min-w-0 flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            aria-label="Search purchase orders"
+            placeholder="Search supplier, PO number, SKU, item or linked order…"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="h-9 pl-9"
+          />
+        </div>
+      </div>
+
+      {syncMessage && <p role="status" className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">{syncMessage}</p>}
 
       {vendorGroups.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <Truck className="h-12 w-12 mx-auto text-muted-foreground/50 mb-4" />
-            <p className="text-lg font-medium text-muted-foreground">No outstanding purchase orders</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              No POs have outstanding physical quantities in the saved Zoho snapshot
-            </p>
-          </CardContent>
-        </Card>
+        <div className="rounded-xl border border-border bg-card px-4 py-12 text-center">
+          <Truck className="mx-auto mb-3 h-9 w-9 text-muted-foreground/50" />
+          <p className="text-sm font-medium text-muted-foreground">
+            {searchTerm ? "No purchase orders match this search." : view === "open" ? "No purchase orders are awaiting stock." : "No completed purchase orders yet."}
+          </p>
+        </div>
       ) : (
-        <div className="po-tracking-workbench grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
-          <aside className="po-supplier-navigator rounded-[24px] border border-border/60 bg-card/80 p-2 shadow-sm xl:sticky xl:top-4 xl:self-start">
-            <div className="px-3 pb-2 pt-2">
-              <p className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">Supplier queue</p>
-              <p className="mt-1 text-xs text-muted-foreground">Select a supplier to focus its outstanding POs.</p>
-            </div>
-            <div className="flex gap-2 overflow-x-auto pb-1 xl:max-h-[calc(100dvh-19rem)] xl:flex-col xl:overflow-y-auto xl:overflow-x-hidden">
-              {vendorGroups.map((group) => {
-                const active = selectedVendor === group.vendorName;
+        <div className="grid gap-3 lg:grid-cols-[230px_minmax(0,1fr)]">
+          <aside aria-label="Suppliers" className="rounded-xl border border-border bg-card p-1.5 lg:sticky lg:top-3 lg:self-start">
+            <div className="flex gap-1 overflow-x-auto lg:max-h-[calc(100dvh-14rem)] lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden">
+              {[{ vendorName: null as string | null, label: "All suppliers", count: vendorGroups.reduce((sum, group) => sum + group.pos.length, 0) },
+                ...vendorGroups.map((group) => ({ vendorName: group.vendorName as string | null, label: group.vendorName, count: group.pos.length }))].map((entry) => {
+                const active = selectedVendor === entry.vendorName;
                 return (
-                  <button
-                    key={group.vendorName}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setSelectedVendor(group.vendorName);
-                      setOpenVendors(new Set([group.vendorName]));
-                    }}
-                    className={cn(
-                      "min-w-[220px] rounded-2xl border p-3 text-left transition-all xl:min-w-0",
-                      active
-                        ? "border-primary/30 bg-primary/10 shadow-[0_16px_34px_-26px_hsl(var(--primary))]"
-                        : "border-transparent bg-muted/35 hover:border-primary/15 hover:bg-muted/65",
-                    )}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", active ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground")}>
-                        <Truck className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-bold text-foreground">{group.vendorName}</span>
-                        <span className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                          <span>{group.pos.length} PO{group.pos.length !== 1 ? "s" : ""}</span>
-                          <span>·</span>
-                          <span>{group.outstandingUnits} units</span>
-                        </span>
-                        <span className="mt-1 block text-xs font-black text-primary">{money(group.outstandingValue)}</span>
-                      </span>
-                    </div>
+                  <button key={entry.vendorName ?? "__all"} type="button" aria-pressed={active}
+                    onClick={() => { setSelectedVendor(entry.vendorName); setCompleteLimit(40); }}
+                    className={cn("flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition lg:shrink",
+                      active ? "bg-primary/10 font-semibold text-primary" : "text-foreground hover:bg-muted/60")}>
+                    <span className="max-w-[180px] truncate lg:max-w-none">{entry.label}</span>
+                    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums", active ? "bg-primary/15" : "bg-muted text-muted-foreground")}>{entry.count}</span>
                   </button>
                 );
               })}
             </div>
           </aside>
 
-          <section className="min-w-0 space-y-3">
-          {vendorGroups.filter((group) => group.vendorName === selectedVendor).map((group) => (
-            <Card key={group.vendorName} className="overflow-hidden border-2 hover:border-primary/25 transition-colors">
-              <Collapsible
-                open={openVendors.has(group.vendorName)}
-                onOpenChange={() => toggle(openVendors, group.vendorName, setOpenVendors)}
-              >
-                <CollapsibleTrigger className="w-full">
-                  <CardHeader className="py-3 px-4 hover:bg-muted/50 transition-colors cursor-pointer">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {openVendors.has(group.vendorName) ? (
-                          <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                        )}
-                        <Truck className="h-4 w-4 text-primary shrink-0" />
-                        <span className="font-semibold truncate">{group.vendorName}</span>
-                        {group.vendorEmail && !isMobile && (
-                          <span className="text-xs text-muted-foreground flex items-center gap-1 truncate">
-                            <Mail className="h-3 w-3" />
-                            {group.vendorEmail}
-                          </span>
-                        )}
+          <section className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
+              <h2 className="font-semibold">{selectedVendor ?? "All suppliers"}</h2>
+              <span className="tabular-nums text-muted-foreground">{visiblePOs.length} PO{visiblePOs.length !== 1 ? "s" : ""}</span>
+              {selectedVendor && vendorGroups.find((group) => group.vendorName === selectedVendor)?.vendorEmail && !isMobile && (
+                <span className="flex items-center gap-1 truncate text-muted-foreground"><Mail className="h-3 w-3" />{vendorGroups.find((group) => group.vendorName === selectedVendor)?.vendorEmail}</span>
+              )}
+              <span className="ml-auto text-muted-foreground">Newest first</span>
+            </div>
+            <div className="divide-y divide-border">
+              {shownPOs.map((po) => {
+                const links = linkedOrders[normalizePONumber(po.purchaseOrderNumber)] || [];
+                const isOpen = openPOs.has(po.purchaseOrderId);
+                const localProgress = collectionProgress[po.purchaseOrderId];
+                const pending = po.lines.reduce((s, l) => s + l.outstanding, 0);
+                return (
+                  <div key={po.purchaseOrderId}>
+                    <button
+                      className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/40"
+                      aria-expanded={isOpen}
+                      onClick={() => toggle(openPOs, po.purchaseOrderId, setOpenPOs)}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        {isOpen ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
+                        <span className="font-mono text-sm font-semibold">{po.purchaseOrderNumber}</span>
+                        {!selectedVendor && <span className="truncate text-xs text-muted-foreground">{po.vendorName}</span>}
+                        {po.date && <span className="shrink-0 text-xs text-muted-foreground">{format(new Date(po.date), "dd MMM yyyy")}</span>}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Badge variant="secondary">{group.pos.length} PO{group.pos.length !== 1 ? "s" : ""}</Badge>
-                        <Badge variant="outline">{group.outstandingUnits} units</Badge>
-                        {!isMobile && <Badge variant="outline">{money(group.outstandingValue)}</Badge>}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {localProgress?.isUrgent && po.progress !== "complete" && <Badge variant="destructive">Urgent</Badge>}
+                        {progressBadge(po.progress)}
+                        {po.progress !== "complete" && <span className="text-xs tabular-nums text-muted-foreground">{pending} units · {money(po.outstandingValue)}</span>}
                       </div>
-                    </div>
-                  </CardHeader>
-                </CollapsibleTrigger>
+                    </button>
 
-                <CollapsibleContent>
-                  <CardContent className="pt-0 pb-3 px-4 space-y-2">
-                    {group.pos.map((po) => {
-                      const links = linkedOrders[po.purchaseOrderNumber.trim().toUpperCase()] || [];
-                      const isOpen = openPOs.has(po.purchaseOrderId);
-                      const localProgress = collectionProgress[po.purchaseOrderId];
-                      return (
-                        <div key={po.purchaseOrderId} className="rounded-lg border bg-muted/20">
-                          <button
-                            className="w-full text-left p-3 flex flex-wrap items-center justify-between gap-2 hover:bg-muted/40 rounded-lg transition-colors"
-                            onClick={() => toggle(openPOs, po.purchaseOrderId, setOpenPOs)}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                              <span className="font-mono font-medium">{po.purchaseOrderNumber}</span>
-                              {po.date && (
-                                <span className="text-xs text-muted-foreground">
-                                  {format(new Date(po.date), "dd MMM yyyy")}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              {localProgress?.status === "collected" && <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-900 dark:text-emerald-200">{localProgress.collectionMethod === "supplier-delivery" ? "Supplier delivery received" : "Collected locally"}</Badge>}
-                              {localProgress?.isUrgent && <Badge variant="destructive">Urgent</Badge>}
-                              {receiveBadge(po)}
-                              <Badge variant="outline">
-                                {po.lines.reduce((s, l) => s + l.outstanding, 0)} pending
+                    {isOpen && (
+                      <div className="space-y-3 bg-muted/20 px-3 pb-3 pt-1">
+                        {po.progress === "complete" && (
+                          <p className="text-xs text-muted-foreground">
+                            {po.matchedBill ? `Completed by supplier invoice ${po.matchedBill}.` : "Completed — the supplier invoice for this purchase order has been captured."}
+                          </p>
+                        )}
+                        {links.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="text-muted-foreground">Linked orders:</span>
+                            {links.map((l) => (
+                              <Badge key={l.orderId} variant="secondary" className="cursor-pointer hover:bg-primary/20" onClick={() => openOrder(l)}>
+                                {l.orderNumber} · {l.companyName}
                               </Badge>
-                              <span className="text-sm text-muted-foreground">{money(po.outstandingValue)}</span>
-                            </div>
-                          </button>
+                            ))}
+                          </div>
+                        )}
 
-                          {isOpen && (
-                            <div className="px-3 pb-3 space-y-3">
-                              {links.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
-                                  <span className="text-muted-foreground">Linked orders:</span>
-                                  {links.map((l) => (
-                                    <Badge
-                                      key={l.orderId}
-                                      variant="secondary"
-                                      className="cursor-pointer hover:bg-primary/20"
-                                      onClick={() => openOrder(l)}
-                                    >
-                                      {l.orderNumber} · {l.companyName}
-                                    </Badge>
-                                  ))}
+                        {isMobile ? (
+                          <div className="space-y-2">
+                            {po.lines.map((line, idx) => (
+                              <div key={`${po.purchaseOrderId}-${idx}`} className="space-y-1 rounded-md border bg-background p-2">
+                                <p className="text-sm font-medium">{getPurchaseOrderLineDisplayName(line)}</p>
+                                {getPurchaseOrderLineSecondaryName(line) && <p className="text-xs text-muted-foreground">{getPurchaseOrderLineSecondaryName(line)}</p>}
+                                <p className="font-mono text-xs text-muted-foreground">{line.sku || "-"}</p>
+                                <div className="grid grid-cols-3 gap-1 text-xs">
+                                  <div><span className="block text-muted-foreground">Ordered</span>{line.quantity}</div>
+                                  <div><span className="block text-muted-foreground">Invoiced</span>{line.quantityBilled}</div>
+                                  <div><span className="block text-muted-foreground">Received</span>{line.quantityReceived}</div>
                                 </div>
-                              )}
-
-                              {isMobile ? (
-                                <div className="space-y-2">
-                                  {po.lines.map((line, idx) => (
-                                    <div key={`${po.purchaseOrderId}-${idx}`} className="p-2 rounded-md bg-background border space-y-1">
-                                      <p className="text-sm font-medium">{getPurchaseOrderLineDisplayName(line)}</p>
-                                      {getPurchaseOrderLineSecondaryName(line) && <p className="text-xs text-muted-foreground">{getPurchaseOrderLineSecondaryName(line)}</p>}
-                                      <p className="text-xs font-mono text-muted-foreground">{line.sku || "-"}</p>
-                                      <div className="grid grid-cols-4 gap-1 text-xs">
-                                        <div><span className="text-muted-foreground block">Ord</span>{line.quantity}</div>
-                                        <div><span className="text-muted-foreground block">Rec</span>{line.quantityReceived}</div>
-                                        <div><span className="text-muted-foreground block">Billed</span>{line.quantityBilled}</div>
-                                        <div className="font-semibold"><span className="text-muted-foreground block font-normal">Pending</span>{line.outstanding}</div>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <Table>
-                                  <TableHeader>
-                                    <TableRow>
-                                      <TableHead>SKU</TableHead>
-                                      <TableHead>Item</TableHead>
-                                      <TableHead className="text-right">Ordered</TableHead>
-                                      <TableHead className="text-right">Received</TableHead>
-                                      <TableHead className="text-right">Billed</TableHead>
-                                      <TableHead className="text-right">Pending</TableHead>
-                                      <TableHead className="text-right">Value</TableHead>
-                                    </TableRow>
-                                  </TableHeader>
-                                  <TableBody>
-                                    {po.lines.map((line, idx) => (
-                                      <TableRow key={`${po.purchaseOrderId}-${idx}`}>
-                                        <TableCell className="font-mono text-xs">{line.sku || "-"}</TableCell>
-                                        <TableCell className="max-w-[320px] truncate">
-                                          {getPurchaseOrderLineDisplayName(line)}
-                                        </TableCell>
-                                        <TableCell className="text-right">{line.quantity}</TableCell>
-                                        <TableCell className="text-right">{line.quantityReceived}</TableCell>
-                                        <TableCell className="text-right">{line.quantityBilled}</TableCell>
-                                        <TableCell className="text-right font-semibold">{line.outstanding}</TableCell>
-                                        <TableCell className="text-right text-muted-foreground">
-                                          {money(line.outstanding * line.rate)}
-                                        </TableCell>
-                                      </TableRow>
-                                    ))}
-                                  </TableBody>
-                                </Table>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </CardContent>
-                </CollapsibleContent>
-              </Collapsible>
-            </Card>
-          ))}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>SKU</TableHead>
+                                <TableHead>Item</TableHead>
+                                <TableHead className="text-right">Ordered</TableHead>
+                                <TableHead className="text-right">Invoiced</TableHead>
+                                <TableHead className="text-right">Received</TableHead>
+                                <TableHead className="text-right">Value</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {po.lines.map((line, idx) => (
+                                <TableRow key={`${po.purchaseOrderId}-${idx}`}>
+                                  <TableCell className="font-mono text-xs">{line.sku || "-"}</TableCell>
+                                  <TableCell className="max-w-[320px] truncate">{getPurchaseOrderLineDisplayName(line)}</TableCell>
+                                  <TableCell className="text-right">{line.quantity}</TableCell>
+                                  <TableCell className="text-right">{line.quantityBilled}</TableCell>
+                                  <TableCell className="text-right">{line.quantityReceived}</TableCell>
+                                  <TableCell className="text-right text-muted-foreground">{money(line.quantity * line.rate)}</TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {shownPOs.length < visiblePOs.length && (
+              <div className="border-t border-border p-2 text-center">
+                <Button type="button" size="sm" variant="ghost" onClick={() => setCompleteLimit((limit) => limit + 80)}>
+                  Show more completed ({visiblePOs.length - shownPOs.length} hidden)
+                </Button>
+              </div>
+            )}
           </section>
         </div>
       )}

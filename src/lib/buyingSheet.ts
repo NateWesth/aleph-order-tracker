@@ -61,3 +61,45 @@ export function buyingSelectedKeys(rows: Array<{ rowKey: string }>, selected: Se
 export function buyingPOCoverage(needed: number, linked: number, available: number, miscellaneous = false) {
   return Math.min(Math.max(0, needed), Math.max(0, miscellaneous ? linked : available));
 }
+
+export interface RestockHistoryLine { code: string | null; name: string; description?: string | null; quantity: number | null; completed_at: string | null }
+export interface RestockSuggestion { rowKey: string; sku: string; itemName: string; isMiscellaneous: boolean; monthsAppeared: number; avgMonthlyQty: number; totalOrders: number; lastOrderedDate: string }
+
+/**
+ * Items bought in at least two different months, one row per product. Shared
+ * SKUs such as M-MISCELLANEOUS are split by description (via `identityOf`), so
+ * unrelated one-off lines never add up to one oversized suggestion.
+ */
+export function buildSuggestedRestock<T extends RestockHistoryLine>(
+  items: T[],
+  activeKeys: Set<string>,
+  identityOf: (item: T) => string,
+  describe: (item: T) => { itemName: string; isMiscellaneous: boolean },
+): RestockSuggestion[] {
+  const products = new Map<string, { sku: string; itemName: string; isMiscellaneous: boolean; months: Map<string, number>; totalOrders: number; lastDate: string }>();
+  for (const item of items) {
+    const sku = (item.code || "").trim().toUpperCase();
+    const month = (item.completed_at || "").substring(0, 7);
+    if (!sku || !month) continue;
+    const rowKey = identityOf(item);
+    if (activeKeys.has(rowKey)) continue;
+    const quantity = item.quantity || 1;
+    const existing = products.get(rowKey);
+    if (existing) {
+      existing.months.set(month, (existing.months.get(month) || 0) + quantity);
+      existing.totalOrders += 1;
+      if ((item.completed_at || "") > existing.lastDate) existing.lastDate = item.completed_at || "";
+    } else {
+      products.set(rowKey, { sku, ...describe(item), months: new Map([[month, quantity]]), totalOrders: 1, lastDate: item.completed_at || "" });
+    }
+  }
+  return Array.from(products.entries())
+    .filter(([, product]) => product.months.size >= 2)
+    .map(([rowKey, product]) => ({
+      rowKey, sku: product.sku, itemName: product.itemName, isMiscellaneous: product.isMiscellaneous,
+      monthsAppeared: product.months.size,
+      avgMonthlyQty: Math.round(Array.from(product.months.values()).reduce((a, b) => a + b, 0) / product.months.size),
+      totalOrders: product.totalOrders, lastOrderedDate: product.lastDate,
+    }))
+    .sort((a, b) => b.monthsAppeared - a.monthsAppeared || b.avgMonthlyQty - a.avgMonthlyQty || a.rowKey.localeCompare(b.rowKey));
+}

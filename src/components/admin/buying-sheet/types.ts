@@ -56,6 +56,9 @@ export interface BuyingSheetRow {
 }
 
 export interface SuggestedRestockRow {
+  /** One row per product; differs from sku for shared M-MISC lines. */
+  rowKey: string;
+  isMiscellaneous: boolean;
   sku: string;
   itemName: string;
   monthsAppeared: number;

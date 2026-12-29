@@ -116,3 +116,11 @@
 - [x] Add direct Saved routes access, explicit Open route/Edit actions, load-error recovery and legacy saved-stop ID resolution
 
 - [x] Add direct route-card Edit/Complete actions; hide completed routes and verify status saves without changing receipts
+
+- [x] Redesign My Work with overdue / due today / urgent filters and grouped work panels
+- [x] Buying Sheet: split M-MISCELLANEOUS by description, prominent Suggested restock, compact layout, Refresh waits for newest figures and warns when the automatic Zoho check is stale
+- [x] Fabrication: one-row pipeline, large header removed
+- [x] PO Tracking: complete on supplier invoice (dash-insensitive PO number), Completed tab, large header removed; functions deployed
+- [x] Stats: rebuilt around current operational figures with a daily AI summary
+- [ ] Verify the five redesigned pages while signed in — external staff sign-in is unavailable in the sandbox
+- [ ] Automatic Zoho checks, PO refresh and the AI summary resume only when Supabase lifts the data-allowance restriction (requests answered 402 since 9 Dec)

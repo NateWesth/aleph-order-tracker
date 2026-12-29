@@ -182,29 +182,18 @@ export default function FabricationPage() {
   const menuIds = menu ? targetIds(menu.id) : [];
 
   return <div className="space-y-4">
-    <WorkshopHeader eyebrow="Workshop" title="Fabrication Projects" description="Track every fabrication job from stripping through to collection, with materials, parts, hours and files in one place."
-      stats={[
-        { label: "Active", value: active.length },
-        { label: "Overdue", value: overdue, tone: overdue ? "danger" : "default" },
-        { label: "Ready for collection", value: active.filter((p) => p.stage === "ready_for_collection").length },
-        { label: "Completed", value: projects.length - active.length },
-      ]}>
-      <Button onClick={() => setCreating(true)}><Plus className="mr-1.5 h-4 w-4" />New project</Button>
-    </WorkshopHeader>
-
-    <nav aria-label="Filter projects by fabrication stage" className="rounded-xl border border-border bg-card p-3 shadow-sm sm:p-4">
-      <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="font-display text-sm font-bold">Production pipeline</h2><p className="mt-0.5 text-xs text-muted-foreground">Choose a process to see its open projects.</p></div><span className="hidden text-[10px] font-semibold uppercase text-muted-foreground sm:block">{FABRICATION_STAGES.length - 1} stages</span></div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-        {[{ id: "all", label: "All open" }, ...FABRICATION_STAGES.filter(([stage]) => stage !== "completed").map(([id, label]) => ({ id, label }))].map((stage, index) => {
+    <nav aria-label="Filter projects by fabrication stage" className="rounded-xl border border-border bg-card p-2 shadow-sm">
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5 lg:grid lg:grid-flow-col lg:auto-cols-fr lg:overflow-visible lg:pb-0">
+        {[{ id: "all", label: "All open" }, ...FABRICATION_STAGES.filter(([stage]) => stage !== "completed").map(([id, label]) => ({ id, label }))].map((stage) => {
           const selectedStage = tab === "active" && stageFilter === stage.id;
           const count = stage.id === "all" ? stageProjects.length : stageProjects.filter((project) => project.stage === stage.id).length;
-          return <button key={stage.id} type="button" aria-pressed={selectedStage}
+          return <button key={stage.id} type="button" aria-pressed={selectedStage} title={stage.label}
             onClick={() => { setTab("active"); setStageFilter(stage.id); setSelected(new Set()); }}
-            className={cn("group flex min-h-16 items-center gap-2 rounded-lg border p-2.5 text-left transition",
-              selectedStage ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-border bg-background hover:border-primary/25 hover:bg-accent/50")}>
-            <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[10px] font-bold tabular-nums", selectedStage ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{stage.id === "all" ? <Package className="h-3.5 w-3.5" /> : String(index).padStart(2, "0")}</span>
-            <span className="min-w-0 flex-1 text-[11px] font-semibold leading-tight">{stage.label}</span>
-            <span className={cn("rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums", selectedStage ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>{count}</span>
+            className={cn("flex min-w-[92px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border px-1.5 py-2 text-center transition lg:min-w-0 lg:shrink",
+              selectedStage ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-transparent bg-muted/40 hover:border-primary/25 hover:bg-accent/50",
+              !selectedStage && count === 0 && "text-muted-foreground")}>
+            <span className="font-display text-base font-bold leading-none tabular-nums">{count}</span>
+            <span className="line-clamp-2 text-[10px] font-semibold leading-tight">{stage.label}</span>
           </button>;
         })}
       </div>
@@ -212,12 +201,13 @@ export default function FabricationPage() {
 
     <WorkshopToolbar query={query} onQuery={setQuery} placeholder="Search project, client or number…">
       <div className="flex flex-wrap items-center gap-2">
-        <WorkshopTabs value={tab} onChange={(v) => { setTab(v as any); setSelected(new Set()); }} tabs={[{ id: "active", label: "Active", count: active.length }, { id: "history", label: "History", count: projects.length - active.length }]} />
+        <WorkshopTabs value={tab} onChange={(v) => { setTab(v as any); setSelected(new Set()); }} tabs={[{ id: "active", label: overdue ? `Active · ${overdue} overdue` : "Active", count: active.length }, { id: "history", label: "History", count: projects.length - active.length }]} />
         <WorkshopTabs value={typeFilter} onChange={(v) => { setTypeFilter(v as any); setSelected(new Set()); }} tabs={[
           { id: "all", label: "All", count: projects.length },
           { id: "new_build", label: "New builds", count: projects.filter((p) => (p.project_type || "new_build") === "new_build").length },
           { id: "repair", label: "Repairs", count: projects.filter((p) => p.project_type === "repair").length }]} />
         <Button variant={selectMode ? "default" : "outline"} size="sm" onClick={() => { setSelectMode((s) => !s); setSelected(new Set()); }}>Select</Button>
+        <Button size="sm" onClick={() => setCreating(true)}><Plus className="mr-1.5 h-4 w-4" />New project</Button>
         {selectMode && <Button variant="outline" size="sm" onClick={() => setSelected(selected.size === filtered.length ? new Set() : new Set(filtered.map((p) => p.id)))}>
           {selected.size === filtered.length && filtered.length ? "Clear all" : `Select all (${filtered.length})`}</Button>}
         {selectMode && selected.size > 0 && <Select onValueChange={(v) => update([...selected], { stage: v })}>

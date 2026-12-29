@@ -7,7 +7,7 @@ import {
   failWebhookEvent,
   reserveWebhookEvent,
   updateCacheFromItem,
-  updateCachesFromBill,
+  updateCachesFromBill, markPurchaseOrdersInvoiced,
   updateCachesFromPurchaseOrder,
   upsertVendorFromContact,
   type ZohoDocumentType,
@@ -1453,6 +1453,12 @@ async function handleBillWebhook(
 
   const result = await applyBillReceipt(supabase, data.bill)
   await updateCachesFromBill(supabase, data.bill)
+  try {
+    await markPurchaseOrdersInvoiced(supabase, data.bill)
+  } catch (matchError) {
+    // Receipts and costs above stay valid; the next PO refresh re-matches invoices.
+    console.error('Could not match supplier invoice to a purchase order:', matchError)
+  }
 
   // A bill changes the outstanding quantity on its linked PO. Refresh that
   // single document now (and only now) so Buying Sheet and PO Tracking receive

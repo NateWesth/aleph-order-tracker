@@ -5,7 +5,7 @@ import AppStockPanel from "./buying-sheet/AppStockPanel";
 import { readAllRows } from "@/lib/readAllRows";
 import { readRowsByIds } from "@/lib/readRowsByIds";
 import { createSavedSnapshotReader } from "@/lib/savedSnapshot";
-import { buyingRequirement, buyingPOCoverage, buyingShortfall, isOpenBuyingOrder, buyingOrderQuantity, allocateBuyingQuantity, createQuantityPool, buyingCsvCell } from "@/lib/buyingSheet";
+import { buyingRequirement, buyingPOCoverage, buyingShortfall, isOpenBuyingOrder, buyingOrderQuantity, allocateBuyingQuantity, createQuantityPool, buyingCsvCell, buildSuggestedRestock } from "@/lib/buyingSheet";
 
 type LiveCoverage = {
   asOf: string | null;
@@ -55,9 +55,9 @@ import { getItemDisplayName, getItemIdentityKey, isMiscellaneousItem } from "@/l
 
 import type { BuyingSheetRow, SuggestedRestockRow, ZohoStockData, SortField, SortDirection, PriorityFilter, ViewMode, ViewDensity, RecentlyOrderedItem } from "./buying-sheet/types";
 import { getPriorityLevel, NOTES_KEY, SNAPSHOT_KEY, loadNotes, saveNotes, loadPinned, savePinned, loadDensity, saveDensity, loadRecentlyOrdered, saveRecentlyOrdered } from "./buying-sheet/types";
-import { BuyingSheetSummary } from "./buying-sheet/BuyingSheetSummary";
 import SupplierPriceAlerts from "./buying-sheet/SupplierPriceAlerts";
 import StockDepletionAlerts from "./buying-sheet/StockDepletionAlerts";
+import SuggestedRestockPanel from "./buying-sheet/SuggestedRestockPanel";
 import SupplierReliabilityPanel from "./buying-sheet/SupplierReliabilityPanel";
 import { useSupplierReliability } from "@/hooks/useSupplierReliability";
 import { resolveSupplier, supplierSafetyStock } from "@/lib/supplierReliability";
@@ -87,7 +87,7 @@ export default function BuyingSheetPage() {
   const readZohoSnapshot = useMemo(() => createSavedSnapshotReader<ZohoStockData>("buying_sheet_cache", "buying-sheet"), []);
   const [rawRows, setRows] = useState<BuyingSheetRow[]>([]);
   const [suggestedRows, setSuggestedRows] = useState<SuggestedRestockRow[]>([]);
-  const [suggestedOpen, setSuggestedOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("buying-insights-open") === "1");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const loadInFlight = useRef(false);
@@ -210,8 +210,11 @@ export default function BuyingSheetPage() {
   const refreshSheet = async () => {
     if (refreshing) return;
     setRefreshing(true);
-    try { await fetchLocalDataRef.current(); }
-    finally { setRefreshing(false); }
+    try {
+      await fetchLocalDataRef.current();
+      // A background check may already be reading; wait for the newest figures instead of returning early.
+      while (loadInFlight.current) await new Promise(resolve => window.setTimeout(resolve, 150));
+    } finally { setRefreshing(false); }
   };
 
   const copyWithFeedback = async (text: string, description: string) => {
@@ -302,23 +305,7 @@ export default function BuyingSheetPage() {
       const threeMonthsAgo = new Date(); threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
       const completedItems = await readAllRows((from, to) => supabase.from("order_items").select("code, name, quantity, completed_at, order_id").eq("progress_stage", "completed").not("code", "is", null).gte("completed_at", threeMonthsAgo.toISOString()).order("completed_at", { ascending: false }).order("id").range(from, to)); const error = null;
       if (error || !completedItems?.length) { setSuggestedRows([]); return; }
-      const skuMonthMap = new Map<string, { itemName: string; months: Map<string, number>; totalOrders: number; lastDate: string }>();
-      for (const item of completedItems) {
-        const sku = (item.code || "").trim().toUpperCase();
-        if (!sku || activeSkus.has(sku)) continue;
-        const monthKey = (item.completed_at || "").substring(0, 7);
-        if (!monthKey) continue;
-        const existing = skuMonthMap.get(sku);
-        if (existing) { const m = existing.months.get(monthKey) || 0; existing.months.set(monthKey, m + (item.quantity || 1)); existing.totalOrders++; }
-        else { const months = new Map<string, number>(); months.set(monthKey, item.quantity || 1); skuMonthMap.set(sku, { itemName: item.name, months, totalOrders: 1, lastDate: item.completed_at || "" }); }
-      }
-      const suggested: SuggestedRestockRow[] = [];
-      for (const [sku, data] of skuMonthMap.entries()) {
-        if (data.months.size < 2) continue;
-        const totalQty = Array.from(data.months.values()).reduce((a, b) => a + b, 0);
-        suggested.push({ sku, itemName: data.itemName, monthsAppeared: data.months.size, avgMonthlyQty: Math.round(totalQty / data.months.size), totalOrders: data.totalOrders, lastOrderedDate: data.lastDate });
-      }
-      suggested.sort((a, b) => b.monthsAppeared - a.monthsAppeared || b.avgMonthlyQty - a.avgMonthlyQty);
+      const suggested = buildSuggestedRestock(completedItems, activeSkus, getItemIdentityKey, item => ({ itemName: getItemDisplayName(item), isMiscellaneous: isMiscellaneousItem(item.code ?? '') || isMiscellaneousItem(item.name) }));
       setSuggestedRows(suggested);
     } catch (err) { console.error("Failed to fetch suggested restock:", err); }
   };
@@ -510,9 +497,9 @@ export default function BuyingSheetPage() {
         const requested = requirement.totalNeeded;
         const allocatedOnPO = requirement.allocatedOnPurchaseOrder;
         if (requested <= 0) continue;
-        const sku = (item.code || "NO-SKU").trim().toUpperCase(); activeSkus.add(sku);
+        const sku = (item.code || "NO-SKU").trim().toUpperCase();
         const itemName = getItemDisplayName(item);
-        const rowKey = getItemIdentityKey(item);
+        const rowKey = getItemIdentityKey(item); activeSkus.add(rowKey);
         const miscellaneous = isMiscellaneousItem(sku) || isMiscellaneousItem(item.name);
         const waitingSince = earliestTimestamp(order?.created_at, item.created_at);
         const customerName = order?.company_id ? companiesMap.get(order.company_id) || "Unknown" : "Unknown";
@@ -541,6 +528,8 @@ export default function BuyingSheetPage() {
       const poPool = createQuantityPool(Object.entries(livePOs).map(([sku, p]) => [sku.trim().toUpperCase(), p.outstanding] as [string, number]));
       const stockPool = createQuantityPool(stockBalances.map(balance => [balance.sku, appStockQuantity(balance) ?? 0] as [string, number]));
       const buyingRows: BuyingSheetRow[] = Array.from(skuMap.values()).sort((a, b) => a.oldestCreatedAt.localeCompare(b.oldestCreatedAt) || a.rowKey.localeCompare(b.rowKey)).map(entry => {
+        // History and overrides are read by product identity (rowKey). A shared SKU such as
+        // M-MISCELLANEOUS therefore never inherits the combined history of unrelated lines.
         // Shared miscellaneous SKUs are not fungible inventory. Applying the
         // catalogue's combined stock to every custom line would falsely hide
         // demand, so only exact order-linked allocations cover those rows.
@@ -562,10 +551,10 @@ export default function BuyingSheetPage() {
         const daysWaiting = calendarDaysSince(entry.oldestCreatedAt);
         const covered = availableStock + onPurchaseOrder;
         const coveragePercent = entry.totalNeeded > 0 ? Math.min(100, Math.round((covered / entry.totalNeeded) * 100)) : 100;
-        const { trend, lastMonth, prevMonth } = getDemandTrend(entry.sku);
-        const stockoutRiskDays = depletionDays(verifiedStock, getDailyBurnRate(entry.sku));
-        const lastPurchasedDate = z.lastPurchasedDate || lastPurchaseMap.get(entry.sku) || null;
-        const seasonalPattern = seasonalMap.get(entry.sku) || null;
+        const { trend, lastMonth, prevMonth } = getDemandTrend(entry.rowKey);
+        const stockoutRiskDays = depletionDays(verifiedStock, getDailyBurnRate(entry.rowKey));
+        const lastPurchasedDate = z.lastPurchasedDate || lastPurchaseMap.get(entry.rowKey) || null;
+        const seasonalPattern = seasonalMap.get(entry.rowKey) || null;
         const avgLeadTimeDays = null; // Supplier delivery measurements are applied to all views together.
         let priorityScore = 0;
         if (toOrder > 0) priorityScore += 30;
@@ -585,13 +574,13 @@ export default function BuyingSheetPage() {
         // Age escalation: if waiting longer than avg lead time, boost priority
         if (avgLeadTimeDays !== null && daysWaiting > avgLeadTimeDays) priorityScore += 10;
         // Demand variability penalty for erratic items
-        const demandVar = getDemandVariability(entry.sku);
+        const demandVar = getDemandVariability(entry.rowKey);
         if (demandVar === "erratic") priorityScore += 5;
         // Safety stock & recommended order qty
-        const safetyStock = getSafetyStock(entry.sku, avgLeadTimeDays);
-        const dailyBurn = getDailyBurnRate(entry.sku);
+        const safetyStock = getSafetyStock(entry.rowKey, avgLeadTimeDays);
+        const dailyBurn = getDailyBurnRate(entry.rowKey);
         const recommendedOrderQty = toOrder > 0 ? toOrder + safetyStock : 0;
-        const analytical = computeAnalyticalFields(entry.sku, toOrder, daysWaiting, avgLeadTimeDays, entry.orders, recommendedOrderQty, z.unitCost ?? null, z.costSource ?? null);
+        const analytical = computeAnalyticalFields(entry.rowKey, toOrder, daysWaiting, avgLeadTimeDays, entry.orders, recommendedOrderQty, z.unitCost ?? null, z.costSource ?? null);
         return { ...entry, supplierName, supplierEmail, stockOnHand, stockVerified, onPurchaseOrder, zohoOnPurchaseOrder, poVariance, waitingSince: entry.oldestCreatedAt, toOrder, daysWaiting, priorityScore, coveragePercent, demandTrend: trend, lastMonthQty: lastMonth, prevMonthQty: prevMonth, stockoutRiskDays, lastPurchasedDate, seasonalPattern, avgLeadTimeDays, safetyStock, dailyBurnRate: dailyBurn, demandVariability: demandVar, distinctCustomers, recommendedOrderQty, ...analytical };
       });
       buyingRows.sort((a, b) => b.priorityScore - a.priorityScore);
@@ -872,6 +861,9 @@ export default function BuyingSheetPage() {
   }), { needed: 0, inStock: 0, onPO: 0, toOrder: 0, urgent: 0, avgDays: 0, stockoutRisk: 0, estimatedCost: 0, abcA: 0 }), [filteredRows]);
 
   const avgDaysWaiting = filteredRows.length > 0 ? Math.round(totals.avgDays / filteredRows.length) : 0;
+  const unverifiedStockCount = rows.filter(row => !row.isMiscellaneous && !row.stockVerified).length;
+  // Three checks run every day; more than a day without one finishing means the figures are stale.
+  const automaticStale = Boolean(automaticRefresh) && (!automaticRefresh?.last_success_at || Date.now() - new Date(automaticRefresh.last_success_at).getTime() > 26 * 3_600_000);
 
   // Total recommended order qty (including safety stock)
   const totalRecommendedQty = useMemo(() => filteredRows.reduce((s, r) => s + r.recommendedOrderQty, 0), [filteredRows]);
@@ -1178,12 +1170,9 @@ export default function BuyingSheetPage() {
       <div className={`procurement-page aleph-page-workspace aleph-buying-workspace app-no-x-scroll min-w-0 w-full max-w-full space-y-5 overflow-x-hidden ${isFullscreen ? "fixed inset-0 z-40 h-[100dvh] bg-background p-3 sm:p-5 overflow-y-auto overflow-x-hidden overscroll-contain" : ""}`} ref={printRef}>
         <Dialog open={stockOpen} onOpenChange={setStockOpen}><DialogContent className="w-[calc(100%-2rem)] max-w-3xl max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>App stock</DialogTitle></DialogHeader><AppStockPanel balances={appBalances} onChanged={() => fetchLocalDataRef.current()} /></DialogContent></Dialog>
         {loadError && <div role="alert" className="border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">Buying Sheet could not refresh: {loadError}</div>}
-        <div role="status" className="rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-          {automaticRefresh?.last_success_at ? `Open supplier POs and customer invoices fully checked ${new Date(automaticRefresh.last_success_at).toLocaleString()} — already-invoiced units and units on open POs are deducted.` : liveCoverageAsOf ? `Latest saved supplier PO or invoice update: ${liveCoverageAsOf.toLocaleString()} — already-invoiced units and units on open POs are deducted; a complete automatic check has not finished yet.` : "Live supplier PO and invoice figures could not be loaded; quantities may include items already ordered or invoiced."}
-          {lastRefreshedAt && <> Latest saved Zoho update: {lastRefreshedAt.toLocaleString()}.</>}
-          <span className="block">Automatic checks: 07:00, 12:00 and 17:00 South African time.{automaticRefresh?.running && !automaticRefresh.error && ' Update in progress…'}{automaticRefresh?.error && ' Last automatic check failed; previous figures retained.'}</span>
-        </div>
-        {rows.some(row => !row.isMiscellaneous && !row.stockVerified) && <div role="status" className="border border-border bg-muted/40 p-3 text-sm text-muted-foreground">Opening app stock counts are missing for {rows.filter(row => !row.isMiscellaneous && !row.stockVerified).length} items.</div>}
+        {automaticStale && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          The automatic Zoho check last finished {automaticRefresh?.last_success_at ? new Date(automaticRefresh.last_success_at).toLocaleString() : "never"}. Supplier PO and invoice figures below may be out of date until it runs again.
+        </div>}
         {/* ── Sticky Header ── */}
         <div className="sticky top-0 z-20 -mx-1 px-1 pb-3 bg-background/88 backdrop-blur-xl supports-[backdrop-filter]:bg-background/72">
           <div className="procurement-command-center rounded-[24px] border border-border/60 bg-card/92 shadow-xl shadow-black/[0.04] overflow-hidden mb-3">
@@ -1199,15 +1188,14 @@ export default function BuyingSheetPage() {
                   <h1 className="font-display text-base font-bold tracking-tight leading-tight">Buying Sheet</h1>
                   <p className="text-xs text-muted-foreground">
                     {filteredRows.length} SKUs to review
-                    {zohoLoading && " · loading live snapshot..."}
-                    {!loading && !zohoLoading && rows.length === 0 && " · every open customer order line is already invoiced, received or on a supplier PO"}
+                    {!loading && rows.length === 0 && " · every open customer order line is already invoiced, received or on a supplier PO"}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Button variant="ghost" size="sm" onClick={() => setHeaderOpen(o => { localStorage.setItem("buying-header-open", o ? "0" : "1"); return !o; })} className="h-8 gap-1" aria-expanded={headerOpen}>{headerOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}{headerOpen ? "Hide views & filters" : "Views & filters"}</Button>
                 <Button variant="outline" size="sm" onClick={() => setStockOpen(true)} className="h-8 gap-1.5"><Package className="h-4 w-4" />App stock</Button>
-                <Button variant="outline" size="sm" disabled={refreshing || zohoLoading} onClick={() => void refreshSheet()} className="h-9 gap-1.5">{refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <History className="h-4 w-4" />}{refreshing ? "Refreshing…" : "Refresh"}</Button>
+                <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refreshSheet()} className="h-9 gap-1.5">{refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <History className="h-4 w-4" />}{refreshing ? "Refreshing…" : "Refresh"}</Button>
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="outline" size="icon" onClick={toggleFullscreen} className="h-9 w-9" aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}>
                     {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
@@ -1304,13 +1292,6 @@ export default function BuyingSheetPage() {
           </div>
         )}
 
-        {/* Event-driven sync status */}
-        {lastRefreshedAt && (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5"><Zap className="h-3.5 w-3.5 text-primary" />Supplier cost snapshot · {lastRefreshedAt.toLocaleString()}</span>
-          </div>
-        )}
-
         {/* PO Integrity Radar: turns silent source disagreements into an actionable queue. */}
         {poIntegrity.mismatches.length > 0 && (
           <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/25 bg-gradient-to-r from-amber-500/10 via-card to-card px-4 py-3 sm:flex-row sm:items-center">
@@ -1351,29 +1332,29 @@ export default function BuyingSheetPage() {
           </Collapsible>
         )}
 
-        <section className="buying-intelligence-grid grid gap-4 2xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,.65fr)]">
-          <FabricationReorderPanel />
-          <BuyingSheetSummary totals={totals} avgDaysWaiting={avgDaysWaiting} supplierCount={uniqueSuppliers.length} />
-          <SupplierPriceAlerts rows={rows} />
-          <SupplierReliabilityPanel {...supplierData} />
-          <StockDepletionAlerts stock={appBalances} rows={rows} suggested={suggestedRows} />
-
-          <ProcurementSuggestionsPanel
-            items={rows
-              .filter((r) => r.toOrder > 0)
-              .slice(0, 80)
-              .map((r) => ({
-                sku: r.sku,
-                name: r.itemName,
-                supplier: r.supplierName,
-                stock: r.stockOnHand,
-                toOrder: r.toOrder,
-                monthlyDemand: r.lastMonthQty,
-                daysToZero: r.stockoutRiskDays ?? undefined,
-                abcClass: r.abcClass,
-              }))}
-          />
+        <section aria-label="Buying summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-3 xl:grid-cols-6">
+          {[
+            { label: "Units to order", value: totals.toOrder.toLocaleString(), strong: true },
+            { label: "Units needed", value: totals.needed.toLocaleString() },
+            { label: "Covered by stock", value: totals.inStock.toLocaleString() },
+            { label: "Covered by open POs", value: totals.onPO.toLocaleString() },
+            { label: "Urgent lines", value: totals.urgent, alert: totals.urgent > 0 },
+            { label: "Average wait", value: `${avgDaysWaiting} days`, alert: avgDaysWaiting > 7 },
+          ].map(stat => (
+            <div key={stat.label} className="bg-card px-3 py-2.5">
+              <p className={`font-display text-xl font-bold leading-none tabular-nums ${stat.alert ? "text-destructive" : stat.strong ? "text-primary" : "text-foreground"}`}>{stat.value}</p>
+              <p className="mt-1 text-[11px] font-medium text-muted-foreground">{stat.label}</p>
+            </div>
+          ))}
         </section>
+
+        <SuggestedRestockPanel rows={suggestedRows} />
+
+        <p role="status" className="text-xs text-muted-foreground">
+          {automaticRefresh?.last_success_at ? `Supplier POs and customer invoices checked ${new Date(automaticRefresh.last_success_at).toLocaleString()}` : liveCoverageAsOf ? `Latest saved supplier PO or invoice update ${liveCoverageAsOf.toLocaleString()}` : "Supplier PO and invoice figures could not be loaded"}
+          {" · automatic checks at 07:00, 12:00 and 17:00"}{automaticRefresh?.running && !automaticRefresh.error && " · update in progress…"}{automaticRefresh?.error && " · last automatic check failed, previous figures kept"}
+          {unverifiedStockCount > 0 && ` · ${unverifiedStockCount} items have no opening stock count`}
+        </p>
 
         {/* Priority Filter Tabs */}
         <Tabs value={priorityFilter} onValueChange={v => setPriorityFilter(v as PriorityFilter)}>
@@ -1408,36 +1389,6 @@ export default function BuyingSheetPage() {
               )}
             </div>
           </CardContent></Card>
-        )}
-
-        {/* Suggested Restock */}
-        {suggestedRows.length > 0 && (
-          <Collapsible open={suggestedOpen} onOpenChange={setSuggestedOpen}>
-            <Card className="border-dashed border-primary/30 bg-primary/5">
-              <CollapsibleTrigger asChild>
-                <button className="w-full flex items-center justify-between p-3 hover:bg-primary/10 transition-colors rounded-t-lg">
-                  <div className="flex items-center gap-2"><TrendingUp className="h-4 w-4 text-primary" /><span className="font-semibold text-sm text-foreground">Suggested Restock</span><Badge variant="secondary" className="text-xs">{suggestedRows.length}</Badge><span className="text-xs text-muted-foreground hidden sm:inline">Items frequently ordered (avg monthly qty)</span></div>
-                  {suggestedOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                </button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <CardContent className="p-0"><div className="overflow-hidden"><Table className="w-full table-fixed"><TableHeader><TableRow>
-                  <TableHead>SKU</TableHead><TableHead>Item Name</TableHead><TableHead className="text-right">Avg Qty/mo</TableHead><TableHead className="text-right">Months</TableHead><TableHead className="text-right">Orders</TableHead><TableHead>Last Ordered</TableHead>
-                </TableRow></TableHeader><TableBody>
-                  {suggestedRows.map(row => (
-                    <TableRow key={row.sku} className="bg-primary/5">
-                      <TableCell className="font-mono text-xs text-muted-foreground">{row.sku}</TableCell>
-                      <TableCell className="font-medium max-w-[200px] truncate">{row.itemName}</TableCell>
-                      <TableCell className="text-right"><Badge variant="outline" className="font-bold">{row.avgMonthlyQty}</Badge></TableCell>
-                      <TableCell className="text-right text-sm">{row.monthsAppeared}/3</TableCell>
-                      <TableCell className="text-right text-sm text-muted-foreground">{row.totalOrders}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{row.lastOrderedDate ? new Date(row.lastOrderedDate).toLocaleDateString() : "—"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody></Table></div></CardContent>
-              </CollapsibleContent>
-            </Card>
-          </Collapsible>
         )}
 
         {/* Batch Actions Bar */}
@@ -1613,6 +1564,39 @@ export default function BuyingSheetPage() {
             onGenerateEmail={generateEmailDraft}
           />
         )}
+
+        <Collapsible open={insightsOpen} onOpenChange={open => { setInsightsOpen(open); localStorage.setItem("buying-insights-open", open ? "1" : "0"); }}>
+          <CollapsibleTrigger asChild>
+            <button type="button" className="flex w-full items-center justify-between rounded-xl border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/50">
+              <span><span className="block text-sm font-semibold">Alerts & insights</span><span className="block text-xs text-muted-foreground">Fabrication reorders, price rises, supplier reliability, stock running low and AI suggestions</span></span>
+              {insightsOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <section className="buying-intelligence-grid mt-3 grid gap-4 2xl:grid-cols-2">
+              <FabricationReorderPanel />
+              <SupplierPriceAlerts rows={rows} />
+              <SupplierReliabilityPanel {...supplierData} />
+              <StockDepletionAlerts stock={appBalances} rows={rows} suggested={suggestedRows} />
+
+              <ProcurementSuggestionsPanel
+                items={rows
+                  .filter((r) => r.toOrder > 0)
+                  .slice(0, 80)
+                  .map((r) => ({
+                    sku: r.sku,
+                    name: r.itemName,
+                    supplier: r.supplierName,
+                    stock: r.stockOnHand,
+                    toOrder: r.toOrder,
+                    monthlyDemand: r.lastMonthQty,
+                    daysToZero: r.stockoutRiskDays ?? undefined,
+                    abcClass: r.abcClass,
+                  }))}
+              />
+            </section>
+          </CollapsibleContent>
+        </Collapsible>
 
         {/* Email Draft Dialog */}
         <Dialog open={emailDraftOpen} onOpenChange={setEmailDraftOpen}>

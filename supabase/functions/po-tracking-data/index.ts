@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { normalizePONumber, poReferenceKeys } from '../_shared/po-number.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -44,6 +45,8 @@ type POEntry = {
   outstandingValue: number
   lines: POLine[]
   sourceModifiedAt?: string
+  /** Supplier invoice that quotes this PO number; completes the PO in the tracker. */
+  matchedBill?: string | null
 }
 
 function sourceModifiedAt(record: any): string {
@@ -410,7 +413,38 @@ async function fetchOutstandingPurchaseOrders(accessToken: string, orgId: string
   }
 
   console.log(`Inspected ${inspectedSummaries} PO summaries, ${candidates.length} active candidates, ${results.length} still outstanding`)
-  return results
+
+  // Supplier invoices captured on their own (not converted from the PO) still
+  // complete the PO when they quote its number, with or without the dash.
+  try {
+    const invoiced = await fetchInvoicedPONumbers(accessToken, orgId)
+    return results.map((po) => ({ ...po, matchedBill: invoiced.get(normalizePONumber(po.purchaseOrderNumber)) ?? po.matchedBill ?? null }))
+  } catch (e) {
+    // Earlier matches are kept; quantities above are still a complete snapshot.
+    console.error('Could not read supplier invoices for PO matching:', e)
+    return results
+  }
+}
+
+const MAX_BILL_PAGES = 5
+
+async function fetchInvoicedPONumbers(accessToken: string, orgId: string): Promise<Map<string, string>> {
+  const matches = new Map<string, string>()
+  for (let page = 1; page <= MAX_BILL_PAGES; page++) {
+    const data = await fetchZohoPage(
+      accessToken,
+      `${ZOHO_API_URL}/books/v3/bills?organization_id=${orgId}&page=${page}&per_page=200&sort_column=date&sort_order=D`
+    )
+    for (const bill of data.bills || []) {
+      const status = String(bill.status || '').toLowerCase()
+      if (status === 'void' || status === 'cancelled') continue
+      for (const key of poReferenceKeys(bill.reference_number)) {
+        if (!matches.has(key)) matches.set(key, String(bill.bill_number || bill.bill_id || 'Supplier invoice'))
+      }
+    }
+    if (!(data.page_context?.has_more_page ?? false)) break
+  }
+  return matches
 }
 
 async function fetchPurchaseOrderDetail(accessToken: string, orgId: string, purchaseOrderId: string) {

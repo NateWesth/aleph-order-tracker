@@ -1,0 +1,114 @@
+import { isActiveOrder, orderItemBuckets, type QuantityLine } from "@/lib/orderLifecycle";
+
+export interface StatsOrder {
+  id: string;
+  order_number: string;
+  status: string | null;
+  urgency: string | null;
+  created_at: string | null;
+  completed_date: string | null;
+  total_amount: number | null;
+  company_id: string | null;
+  assigned_to: string | null;
+}
+export interface StatsItem extends QuantityLine { order_id: string }
+
+const DAY = 86_400_000;
+/** An open order is "waiting too long" once it is more than a week old. */
+export const LONG_WAIT_DAYS = 7;
+
+const time = (value: string | null | undefined) => (value ? new Date(value).getTime() : Number.NaN);
+const weekStart = (ms: number) => {
+  const day = new Date(ms);
+  day.setHours(0, 0, 0, 0);
+  day.setDate(day.getDate() - ((day.getDay() + 6) % 7));
+  return day.getTime();
+};
+
+/** Everything the Stats page shows about orders, worked out from saved orders and their item counters. */
+export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], range: { from: Date; to: Date }, now = new Date()) {
+  const nowMs = now.getTime();
+  const from = range.from.getTime();
+  const to = range.to.getTime();
+  const within = (value: string | null | undefined) => { const ms = time(value); return ms >= from && ms <= to; };
+
+  const open = orders.filter(isActiveOrder);
+  const openIds = new Set(open.map((order) => order.id));
+  const daysOpen = (order: StatsOrder) => Math.max(0, Math.floor((nowMs - time(order.created_at)) / DAY) || 0);
+
+  const pipeline = { awaitingStock: 0, onOrder: 0, toInvoice: 0, readyToDeliver: 0 };
+  for (const item of items) {
+    if (!openIds.has(item.order_id)) continue;
+    const buckets = orderItemBuckets(item);
+    pipeline.awaitingStock += buckets["awaiting-stock"];
+    pipeline.onOrder += buckets.ordered;
+    pipeline.toInvoice += buckets["in-stock"];
+    pipeline.readyToDeliver += buckets["ready-for-delivery"];
+  }
+
+  const received = orders.filter((order) => within(order.created_at));
+  const completed = orders.filter((order) => !isActiveOrder(order) && within(order.completed_date));
+  const turnarounds = completed
+    .map((order) => (time(order.completed_date) - time(order.created_at)) / DAY)
+    .filter((days) => Number.isFinite(days) && days >= 0);
+
+  const weeks = Math.min(12, Math.max(4, Math.ceil((to - from) / (7 * DAY))));
+  const firstWeek = weekStart(to) - (weeks - 1) * 7 * DAY;
+  const weekly = Array.from({ length: weeks }, (_, index) => {
+    const start = new Date(firstWeek);
+    start.setDate(start.getDate() + index * 7);
+    return { start: start.getTime(), received: 0, completed: 0 };
+  });
+  const bump = (value: string | null | undefined, key: "received" | "completed") => {
+    const ms = time(value);
+    if (!Number.isFinite(ms)) return;
+    const week = weekly.find((entry) => entry.start === weekStart(ms));
+    if (week) week[key] += 1;
+  };
+  for (const order of orders) {
+    bump(order.created_at, "received");
+    if (!isActiveOrder(order)) bump(order.completed_date, "completed");
+  }
+
+  const clients = new Map<string, { companyId: string | null; orders: number; value: number }>();
+  for (const order of received) {
+    const key = order.company_id ?? "";
+    const entry = clients.get(key) ?? { companyId: order.company_id, orders: 0, value: 0 };
+    entry.orders += 1;
+    entry.value += Number(order.total_amount) || 0;
+    clients.set(key, entry);
+  }
+
+  const workload = new Map<string, { userId: string | null; open: number }>();
+  for (const order of open) {
+    const key = order.assigned_to ?? "";
+    const entry = workload.get(key) ?? { userId: order.assigned_to, open: 0 };
+    entry.open += 1;
+    workload.set(key, entry);
+  }
+
+  return {
+    open: {
+      count: open.length,
+      waitingLong: open.filter((order) => daysOpen(order) > LONG_WAIT_DAYS).length,
+      urgent: open.filter((order) => ["urgent", "critical", "high"].includes((order.urgency ?? "").toLowerCase())).length,
+      value: open.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      oldest: Array.from(open)
+        .sort((a, b) => daysOpen(b) - daysOpen(a) || a.order_number.localeCompare(b.order_number))
+        .slice(0, 8)
+        .map((order) => ({ id: order.id, orderNumber: order.order_number, companyId: order.company_id, urgency: order.urgency, daysOpen: daysOpen(order) })),
+    },
+    pipeline,
+    period: {
+      received: received.length,
+      completed: completed.length,
+      receivedValue: received.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      avgTurnaroundDays: turnarounds.length ? Math.round((turnarounds.reduce((a, b) => a + b, 0) / turnarounds.length) * 10) / 10 : null,
+    },
+    weekly,
+    clients: Array.from(clients.values()).sort((a, b) => b.value - a.value || b.orders - a.orders).slice(0, 6),
+    workload: Array.from(workload.values()).sort((a, b) => b.open - a.open),
+  };
+}
+
+export type StatsOverview = ReturnType<typeof buildStatsOverview>;

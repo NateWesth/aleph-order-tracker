@@ -30,4 +30,9 @@ test('temporary coverage applies only to matching scopes and never duplicates th
  const loader=async id=>[{id,title:id,subtitle:'Job',status:'active',category:'workshop',view:'sharpening'}];
  const result=await service.loadCoveredMyWork('me','workshop',loader,covers);
  assert.equal(result.length,2);assert.equal(result[0].title,'me');assert.equal(result[1].title,'colleague');assert.equal(result[1].subtitle,'Temporary cover · Job');
+});test('work is flagged overdue before due today, and urgent only without a pressing date',()=>{
+ assert.equal(rules.myWorkBucket({due:'2026-12-28',priority:'urgent'},'2026-12-29'),'overdue');
+ assert.equal(rules.myWorkBucket({due:'2026-12-29T08:00:00Z',priority:'normal'},'2026-12-29'),'today');
+ assert.equal(rules.myWorkBucket({due:'2027-01-05',priority:'high'},'2026-12-29'),'urgent');
+ assert.equal(rules.myWorkBucket({due:null,priority:'normal'},'2026-12-29'),'upcoming');
 });

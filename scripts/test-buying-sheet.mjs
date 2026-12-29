@@ -44,3 +44,20 @@ test("an open supplier PO covers demand only once across lines", () => {
   assert.equal(pool.take("SKU-A", 10), 2);
   assert.equal(pool.take("SKU-A", 10), 0);
 });
+
+test("M-MISCELLANEOUS restock suggestions are split by description, never added up as one SKU", async () => {
+  const line = (name, quantity, completed_at, code = 'M-MISCELLANEOUS') => ({ code, name, quantity, completed_at });
+  const identity = item => item.code === 'M-MISCELLANEOUS' ? `${item.code}::${item.name.toLowerCase()}` : item.code;
+  const describe = item => ({ itemName: item.name, isMiscellaneous: item.code === 'M-MISCELLANEOUS' });
+  const history = [
+    line('Air horn', 2, '2026-10-03'), line('Core cable', 100, '2026-11-04'), line('Carbon brush', 3, '2026-12-05'),
+    line('Cut off wheel', 10, '2026-10-10'), line('Cut off wheel', 20, '2026-11-12'),
+    line('Glove', 50, '2026-10-01', 'PA56'), line('Glove', 70, '2026-12-01', 'PA56'),
+  ];
+  const buying = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+  const suggestions = [...buying.buildSuggestedRestock(history, new Set(), identity, describe)];
+  assert.deepEqual(suggestions.map(row => [row.itemName, row.avgMonthlyQty]), [['Glove', 60], ['Cut off wheel', 15]]);
+  assert.equal(suggestions.find(row => row.itemName === 'Cut off wheel').isMiscellaneous, true);
+  const open = [...buying.buildSuggestedRestock(history, new Set(['M-MISCELLANEOUS::cut off wheel']), identity, describe)];
+  assert.deepEqual(open.map(row => row.itemName), ['Glove']);
+});

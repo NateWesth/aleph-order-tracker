@@ -10,7 +10,7 @@ export default function StockDepletionAlerts({ stock, rows, suggested }: { stock
   const [warningDays, setWarningDays] = useState(STOCK_WARNING_DAYS);
   const result = useMemo(() => {
     const demand = new Map<string, { sku: string; name: string; daily: number }>();
-    for (const row of suggested) demand.set(row.sku, { sku: row.sku, name: row.itemName, daily: row.avgMonthlyQty / 30 });
+    for (const row of suggested) if (!row.isMiscellaneous) demand.set(row.sku, { sku: row.sku, name: row.itemName, daily: row.avgMonthlyQty / 30 });
     for (const row of rows) if (!row.isMiscellaneous) demand.set(row.sku, { sku: row.sku, name: row.itemName, daily: row.dailyBurnRate });
     let unknown = 0;
     const alerts = [];

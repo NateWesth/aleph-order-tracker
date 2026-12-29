@@ -1,535 +1,373 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AlertTriangle, RefreshCw, Sparkles } from "lucide-react";
+import { format, subDays } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
-import { 
-  BarChart, Bar, XAxis, YAxis, ResponsiveContainer,
-  PieChart, Pie, Cell, AreaChart, Area, Tooltip
-} from "recharts";
-import { 
-  Package, TrendingUp, Clock, Users,
-  Calendar, ShoppingBag, Award, Hash, BarChart3
-} from "lucide-react";
-import { format, subDays, startOfYear, isWithinInterval, eachMonthOfInterval, startOfMonth, endOfMonth, differenceInDays } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar as CalendarComponent } from "@/components/ui/calendar";
-import { cn } from "@/lib/utils";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import PageHeader from "@/components/ui/PageHeader";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
-
+import { cn } from "@/lib/utils";
+import { readAllRows } from "@/lib/readAllRows";
+import { readRowsByIds } from "@/lib/readRowsByIds";
+import { isActiveOrder } from "@/lib/orderLifecycle";
+import { supplierToday } from "@/lib/supplierReliability";
+import { buildStatsOverview, LONG_WAIT_DAYS, type StatsItem, type StatsOrder, type StatsOverview } from "@/lib/statsOverview";
 import ReportGenerator from "./ReportGenerator";
-import SupplierScorecard from "./SupplierScorecard";
-import OrderActivityHeatmap from "./OrderActivityHeatmap";
 
-type PresetKey = "7d" | "30d" | "90d" | "year" | "all";
+const PRESETS = [
+  { key: "7d", label: "7 days", days: 7 },
+  { key: "30d", label: "30 days", days: 30 },
+  { key: "90d", label: "90 days", days: 90 },
+] as const;
+type PresetKey = (typeof PRESETS)[number]["key"];
 
-interface DateRange {
-  from: Date;
-  to: Date;
+const money = (value: number) => `R${Math.round(value).toLocaleString("en-ZA")}`;
+const db = supabase as any;
+
+async function loadOrderStats(days: number) {
+  const to = new Date();
+  const from = subDays(to, days);
+  // Open orders of any age, plus everything received or completed far enough back for the weekly chart.
+  const since = subDays(to, Math.max(days, 28) + 7).toISOString();
+  const orders = await readAllRows<StatsOrder>((start, end) => supabase.from("orders")
+    .select("id,order_number,status,urgency,created_at,completed_date,total_amount,company_id,assigned_to")
+    .or(`completed_date.is.null,completed_date.gte.${since},created_at.gte.${since}`).order("id").range(start, end));
+  const open = orders.filter(isActiveOrder);
+  const [items, companies, people] = await Promise.all([
+    readRowsByIds<StatsItem>(open.map((order) => order.id), (batch, start, end) => supabase.from("order_items")
+      .select("order_id,quantity,qty_on_po,qty_received,qty_invoiced,qty_completed,progress_stage").in("order_id", batch).order("id").range(start, end)),
+    readRowsByIds<{ id: string; name: string }>([...new Set(orders.flatMap((order) => (order.company_id ? [order.company_id] : [])))],
+      (batch, start, end) => supabase.from("companies").select("id,name").in("id", batch).order("id").range(start, end)),
+    readRowsByIds<{ id: string; full_name: string | null; email: string | null }>([...new Set(open.flatMap((order) => (order.assigned_to ? [order.assigned_to] : [])))],
+      (batch, start, end) => supabase.from("profiles").select("id,full_name,email").in("id", batch).order("id").range(start, end)),
+  ]);
+  return {
+    overview: buildStatsOverview(orders, items, { from, to }, to),
+    companies: new Map(companies.map((company) => [company.id, company.name])),
+    people: new Map(people.map((person) => [person.id, person.full_name || person.email || "Team member"])),
+    from, to,
+  };
 }
 
-interface TopItem {
-  name: string;
-  code: string | null;
-  orderCount: number;    // how many orders it appears in
-  avgQuantity: number;   // average quantity per order
-  totalQuantity: number; // total across all orders
+/** Counts only: no rows are downloaded for the workshop, dispatch and purchasing figures. */
+async function loadOperationsCounts() {
+  const today = supplierToday();
+  const count = async (query: PromiseLike<{ count: number | null; error: { message: string } | null }>) => {
+    const { count: total, error } = await query;
+    if (error) throw new Error(error.message);
+    return total ?? 0;
+  };
+  const head = (table: string) => db.from(table).select("id", { count: "exact", head: true });
+  const dispatch = (kind: string) => head("dispatch_documents").eq("kind", kind).not("status", "in", "(completed,dismissed,cancelled)");
+  const [sharpening, sharpeningLate, repairs, repairsLate, fabrication, fabricationLate, collections, deliveries, routes, sync] = await Promise.all([
+    count(head("sharpening_jobs").is("completed_at", null)),
+    count(head("sharpening_jobs").is("completed_at", null).lt("deadline_date", today)),
+    count(head("repair_tickets").is("completed_at", null).is("scrapped_at", null)),
+    count(head("repair_tickets").is("completed_at", null).is("scrapped_at", null).lt("deadline_date", today)),
+    count(head("fabrication_projects").neq("stage", "completed")),
+    count(head("fabrication_projects").neq("stage", "completed").lt("due_date", today)),
+    count(dispatch("collection")),
+    count(dispatch("delivery")),
+    count(head("dispatch_routes").not("status", "in", "(completed,cancelled)")),
+    db.from("buying_sync_state").select("last_success_at").eq("id", true).maybeSingle(),
+  ]);
+  if (sync.error) throw new Error(sync.error.message);
+  return { sharpening, sharpeningLate, repairs, repairsLate, fabrication, fabricationLate, collections, deliveries, routes, zohoCheckedAt: (sync.data?.last_success_at as string | null) ?? null };
 }
-
-interface TopClient {
-  name: string;
-  orders: number;
-  totalValue: number;
-}
-
-interface Stats {
-  totalOrders: number;
-  totalClients: number;
-  ordersInRange: number;
-  avgCompletionDays: number;
-  ordersByStatus: { name: string; value: number; color: string }[];
-  ordersByPeriod: { period: string; orders: number }[];
-  topItems: TopItem[];
-  topClients: TopClient[];
-  activeOrders: number;
-  completedInRange: number;
-}
-
-const STATUS_COLORS: Record<string, string> = {
-  pending: "#f59e0b",
-  ordered: "#3b82f6",
-  "in-stock": "#10b981",
-  processing: "#8b5cf6",
-  completed: "#06b6d4",
-  delivered: "#22c55e",
-};
-
-const PRESETS: { key: PresetKey; label: string }[] = [
-  { key: "7d", label: "7D" },
-  { key: "30d", label: "30D" },
-  { key: "90d", label: "90D" },
-  { key: "year", label: "YTD" },
-  { key: "all", label: "All" },
-];
-
-function getPresetRange(preset: PresetKey): DateRange {
-  const now = new Date();
-  switch (preset) {
-    case "7d": return { from: subDays(now, 7), to: now };
-    case "30d": return { from: subDays(now, 30), to: now };
-    case "90d": return { from: subDays(now, 90), to: now };
-    case "year": return { from: startOfYear(now), to: now };
-    case "all":
-    default: return { from: new Date(2020, 0, 1), to: now };
-  }
-}
+type OperationsCounts = Awaited<ReturnType<typeof loadOperationsCounts>>;
 
 export default function StatsPage() {
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [activePreset, setActivePreset] = useState<PresetKey>("30d");
-  const [dateRange, setDateRange] = useState<DateRange>(getPresetRange("30d"));
-  const [customRange, setCustomRange] = useState<{ from?: Date; to?: Date }>({});
-  const [isCustom, setIsCustom] = useState(false);
+  const [preset, setPreset] = useState<PresetKey>("30d");
+  const days = PRESETS.find((option) => option.key === preset)!.days;
+  const orders = useQuery({ queryKey: ["stats-orders", days], queryFn: () => loadOrderStats(days), staleTime: 60_000 });
+  const operations = useQuery({ queryKey: ["stats-operations"], queryFn: loadOperationsCounts, staleTime: 60_000 });
 
-  useEffect(() => {
-    fetchStats();
-  }, [dateRange]);
-
-  const handlePresetClick = (preset: PresetKey) => {
-    setActivePreset(preset);
-    setIsCustom(false);
-    setDateRange(getPresetRange(preset));
-  };
-
-  const handleCustomDateSelect = (range: { from?: Date; to?: Date } | undefined) => {
-    if (!range) return;
-    setCustomRange(range);
-    if (range.from && range.to) {
-      setIsCustom(true);
-      setActivePreset("all");
-      setDateRange({ from: range.from, to: range.to });
-    }
-  };
-
-  const fetchStats = async () => {
-    try {
-      setLoading(true);
-
-      const [ordersRes, itemsRes, companiesRes] = await Promise.all([
-        supabase.from("orders").select("*, companies(name)"),
-        supabase.from("order_items").select("name, code, quantity, order_id"),
-        supabase.from("companies").select("id"),
-      ]);
-
-      if (ordersRes.error) throw ordersRes.error;
-      if (itemsRes.error) throw itemsRes.error;
-
-      const orders = ordersRes.data || [];
-      const orderItems = itemsRes.data || [];
-      const totalOrders = orders.length;
-      const totalClients = companiesRes.data?.length || 0;
-
-      // Filter to range
-      const ordersInRange = orders.filter(o => {
-        const date = new Date(o.created_at!);
-        return isWithinInterval(date, { start: dateRange.from, end: dateRange.to });
-      });
-
-      const activeOrders = ordersInRange.filter(o => 
-        o.status && !["completed", "delivered"].includes(o.status)
-      ).length;
-
-      const completedInRange = ordersInRange.filter(o => 
-        o.status === "completed" || o.status === "delivered"
-      ).length;
-
-      // Avg completion
-      const completedWithDates = ordersInRange.filter(o => 
-        (o.status === "completed" || o.status === "delivered") && o.completed_date
-      );
-      const avgCompletionDays = completedWithDates.length > 0
-        ? Math.round(completedWithDates.reduce((acc, o) => 
-            acc + differenceInDays(new Date(o.completed_date!), new Date(o.created_at!)), 0
-          ) / completedWithDates.length * 10) / 10
-        : 0;
-
-      // Status distribution
-      const statusCounts: Record<string, number> = {};
-      ordersInRange.forEach(o => {
-        const status = o.status || "pending";
-        statusCounts[status] = (statusCounts[status] || 0) + 1;
-      });
-      const ordersByStatus = Object.entries(statusCounts).map(([name, value]) => ({
-        name: name.charAt(0).toUpperCase() + name.slice(1).replace("-", " "),
-        value,
-        color: STATUS_COLORS[name] || "#94a3b8",
-      }));
-
-      // Orders by period
-      const months = eachMonthOfInterval({ start: dateRange.from, end: dateRange.to });
-      const ordersByPeriod = months.slice(-12).map(monthDate => {
-        const monthStart = startOfMonth(monthDate);
-        const monthEnd = endOfMonth(monthDate);
-        return {
-          period: format(monthDate, "MMM"),
-          orders: ordersInRange.filter(o => 
-            isWithinInterval(new Date(o.created_at!), { start: monthStart, end: monthEnd })
-          ).length,
-        };
-      });
-
-      // TOP ITEMS — ranked by how many ORDERS they appear in (frequency), not raw quantity
-      const orderIdsInRange = new Set(ordersInRange.map(o => o.id));
-      const itemsInRange = orderItems.filter(item => orderIdsInRange.has(item.order_id));
-      
-      const itemStats: Record<string, { 
-        name: string; code: string | null; orderIds: Set<string>; totalQty: number 
-      }> = {};
-      
-      itemsInRange.forEach(item => {
-        // Use code as key if available, otherwise name
-        const key = item.code ? item.code.toLowerCase() : item.name.toLowerCase();
-        if (!itemStats[key]) {
-          itemStats[key] = { name: item.name, code: item.code, orderIds: new Set(), totalQty: 0 };
-        }
-        itemStats[key].orderIds.add(item.order_id);
-        itemStats[key].totalQty += item.quantity;
-      });
-
-      const topItems: TopItem[] = Object.values(itemStats)
-        .map(s => ({
-          name: s.name,
-          code: s.code,
-          orderCount: s.orderIds.size,
-          avgQuantity: Math.round((s.totalQty / s.orderIds.size) * 10) / 10,
-          totalQuantity: s.totalQty,
-        }))
-        .sort((a, b) => b.orderCount - a.orderCount)
-        .slice(0, 8);
-
-      // Top clients
-      const clientData: Record<string, { orders: number; totalValue: number }> = {};
-      ordersInRange.forEach(o => {
-        const name = (o.companies as any)?.name || "Unknown";
-        if (!clientData[name]) clientData[name] = { orders: 0, totalValue: 0 };
-        clientData[name].orders++;
-        clientData[name].totalValue += o.total_amount || 0;
-      });
-      const topClients: TopClient[] = Object.entries(clientData)
-        .sort(([, a], [, b]) => b.orders - a.orders)
-        .slice(0, 6)
-        .map(([name, data]) => ({ name, ...data }));
-
-      setStats({
-        totalOrders,
-        totalClients,
-        ordersInRange: ordersInRange.length,
-        avgCompletionDays,
-        ordersByStatus,
-        ordersByPeriod,
-        topItems,
-        topClients,
-        activeOrders,
-        completedInRange,
-      });
-    } catch (error) {
-      console.error("Error fetching stats:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading) return <PageSkeleton variant="stats" />;
-  if (!stats) return (
-    <div className="flex items-center justify-center h-64">
-      <p className="text-muted-foreground">Unable to load statistics</p>
+  if (orders.isLoading) return <PageSkeleton variant="stats" />;
+  if (orders.isError || !orders.data) return (
+    <div role="alert" className="mx-auto max-w-md rounded-xl border border-destructive/40 bg-destructive/10 p-5 text-center text-sm text-destructive">
+      Stats could not be loaded{orders.error instanceof Error ? `: ${orders.error.message}` : "."}
+      <div className="mt-3"><Button size="sm" variant="outline" onClick={() => void orders.refetch()}>Try again</Button></div>
     </div>
   );
 
+  const { overview, companies, people, from, to } = orders.data;
+  const ops = operations.data;
+  const company = (id: string | null) => (id ? companies.get(id) ?? "Unknown client" : "No client");
+  const pipelineTotal = overview.pipeline.awaitingStock + overview.pipeline.onOrder + overview.pipeline.toInvoice + overview.pipeline.readyToDeliver;
+  const stages = [
+    { label: "Still to buy", value: overview.pipeline.awaitingStock, tone: "bg-destructive" },
+    { label: "On order with suppliers", value: overview.pipeline.onOrder, tone: "bg-warning" },
+    { label: "In stock, to invoice", value: overview.pipeline.toInvoice, tone: "bg-primary" },
+    { label: "Invoiced, to deliver", value: overview.pipeline.readyToDeliver, tone: "bg-success" },
+  ];
+  const chart = overview.weekly.map((week) => ({ week: format(new Date(week.start), "d MMM"), Received: week.received, Completed: week.completed }));
+  const maxClientValue = Math.max(1, ...overview.clients.map((client) => client.value));
+  const maxWorkload = Math.max(1, ...overview.workload.map((entry) => entry.open));
+
   return (
-    <div className="aleph-page-workspace aleph-stats-workspace space-y-6 pb-8">
-      <section className="analytics-studio-hero relative overflow-hidden rounded-[30px] border border-border/65 bg-foreground p-5 text-background shadow-xl sm:p-7">
-        <div className="relative z-10 grid gap-6 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-end">
-          <div className="flex items-start gap-4">
-            <span className="grid h-14 w-14 shrink-0 place-items-center rounded-[20px] bg-background text-foreground"><BarChart3 className="h-6 w-6" /></span>
-            <div>
-              <p className="text-[9px] font-black uppercase tracking-[0.22em] text-background/50">Executive intelligence</p>
-              <h1 className="mt-1 font-display text-3xl font-black tracking-[-0.05em] sm:text-4xl">Performance Studio</h1>
-              <p className="mt-2 text-sm text-background/60">{format(dateRange.from, "MMM d, yyyy")} — {format(dateRange.to, "MMM d, yyyy")} · operational demand, velocity and client concentration</p>
-            </div>
+    <div className="aleph-page-workspace space-y-4 pb-8">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight">Stats</h1>
+          <p className="mt-0.5 text-xs text-muted-foreground">{format(from, "d MMM yyyy")} – {format(to, "d MMM yyyy")}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="Period" className="flex rounded-lg border border-border bg-muted/40 p-1">
+            {PRESETS.map((option) => (
+              <button key={option.key} type="button" role="tab" aria-selected={preset === option.key} onClick={() => setPreset(option.key)}
+                className={cn("rounded-md px-3 py-1.5 text-xs font-semibold transition", preset === option.key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                {option.label}
+              </button>
+            ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 rounded-2xl bg-background/10 p-1 ring-1 ring-background/10">
-              {PRESETS.map(preset => (
-                <button
-                  key={preset.key}
-                  onClick={() => handlePresetClick(preset.key)}
-                  className={cn(
-                    "rounded-xl px-3 py-2 text-[10px] font-bold transition-all",
-                    activePreset === preset.key && !isCustom ? "bg-background text-foreground shadow-sm" : "text-background/55 hover:bg-background/10 hover:text-background"
-                  )}
-                >{preset.label}</button>
-              ))}
-            </div>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="outline" size="sm" className="h-10 gap-1.5 rounded-xl border-background/15 bg-background/10 text-background hover:bg-background hover:text-foreground">
-                  <Calendar className="h-3.5 w-3.5" />{isCustom && customRange.from && customRange.to ? `${format(customRange.from, "MMM d")} – ${format(customRange.to, "MMM d")}` : "Custom"}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="end"><CalendarComponent mode="range" selected={customRange as any} onSelect={handleCustomDateSelect as any} numberOfMonths={2} className="pointer-events-auto" /></PopoverContent>
-            </Popover>
-            <ReportGenerator />
-          </div>
+          <ReportGenerator />
+        </div>
+      </header>
+
+      <AISummary overview={overview} operations={ops} periodLabel={PRESETS.find((option) => option.key === preset)!.label} company={company} />
+
+      <section aria-label="Right now">
+        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Right now</h2>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
+          <Tile label="Open orders" value={overview.open.count} hint={`${money(overview.open.value)} in value`} />
+          <Tile label={`Waiting over ${LONG_WAIT_DAYS} days`} value={overview.open.waitingLong} alert={overview.open.waitingLong > 0} hint="open orders" />
+          <Tile label="Urgent orders" value={overview.open.urgent} alert={overview.open.urgent > 0} hint="still open" />
+          <Tile label="Units still to buy" value={overview.pipeline.awaitingStock} alert={overview.pipeline.awaitingStock > 0} hint="not on any PO yet" />
+          <Tile label="Units to invoice" value={overview.pipeline.toInvoice} hint="in stock, not invoiced" />
+          <Tile label="Stops to do" value={ops ? ops.collections + ops.deliveries : "–"} hint={ops ? `${ops.collections} collections · ${ops.deliveries} deliveries` : operations.isError ? "could not load" : "loading…"} />
         </div>
       </section>
 
-      {/* KPI Cards */}
-      <section className="analytics-scoreboard grid gap-3 lg:grid-cols-[1.15fr_1.85fr]">
-        <div className="analytics-primary-score relative overflow-hidden rounded-[28px] bg-primary p-6 text-primary-foreground shadow-xl shadow-primary/18">
-          <ShoppingBag className="h-6 w-6 opacity-70" />
-          <p className="mt-8 text-[10px] font-black uppercase tracking-[0.2em] opacity-65">Orders in selected period</p>
-          <p className="mt-1 text-6xl font-black tracking-[-0.07em]">{stats.ordersInRange}</p>
-          <div className="mt-5 flex items-center gap-3 text-xs"><span className="rounded-full bg-white/14 px-3 py-1.5">{stats.activeOrders} active</span><span className="rounded-full bg-white/14 px-3 py-1.5">{stats.completedInRange} completed</span></div>
-        </div>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <KPICard icon={<Package className="h-4 w-4" />} label="All-time orders" value={stats.totalOrders} />
-          <KPICard icon={<TrendingUp className="h-4 w-4" />} label="Currently active" value={stats.activeOrders} accent />
-          <KPICard icon={<Clock className="h-4 w-4" />} label="Avg. completion" value={`${stats.avgCompletionDays}d`} />
-          <KPICard icon={<Users className="h-4 w-4" />} label="Client network" value={stats.totalClients} />
+      <section aria-label="This period">
+        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Last {PRESETS.find((option) => option.key === preset)!.label}</h2>
+        <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+          <Tile label="Orders received" value={overview.period.received} hint={`${money(overview.period.receivedValue)} in value`} />
+          <Tile label="Orders completed" value={overview.period.completed} hint={overview.period.received ? `${Math.round((overview.period.completed / overview.period.received) * 100)}% of orders received` : "no orders received"} />
+          <Tile label="Average turnaround" value={overview.period.avgTurnaroundDays === null ? "–" : `${overview.period.avgTurnaroundDays} days`} hint="order received to completed" />
+          <Tile label="Backlog change" value={`${overview.period.received - overview.period.completed > 0 ? "+" : ""}${overview.period.received - overview.period.completed}`} alert={overview.period.received - overview.period.completed > 0} hint="received minus completed" />
         </div>
       </section>
 
-      {/* Main Charts Row */}
-      <div className="analytics-hero-grid grid lg:grid-cols-3 gap-4">
-        {/* Orders Trend */}
-        <div className="lg:col-span-2 bg-card border-2 border-border rounded-2xl p-5 shadow-soft">
-          <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-primary" />
-            Orders Over Time
-          </h3>
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Panel title="Orders received and completed each week">
           <div className="h-56">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={stats.ordersByPeriod}>
-                <defs>
-                  <linearGradient id="orderGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.2} />
-                    <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis 
-                  dataKey="period" 
-                  axisLine={false} tickLine={false}
-                  tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
-                />
-                <YAxis 
-                  axisLine={false} tickLine={false} width={28}
-                  tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }}
-                />
-                <Tooltip
-                  contentStyle={{ 
-                    background: 'hsl(var(--card))', 
-                    border: '1px solid hsl(var(--border))',
-                    borderRadius: '8px',
-                    fontSize: '12px'
-                  }}
-                />
-                <Area 
-                  type="monotone" dataKey="orders" name="Orders"
-                  stroke="hsl(var(--primary))" strokeWidth={2}
-                  fill="url(#orderGrad)"
-                />
-              </AreaChart>
+              <BarChart data={chart} barGap={2}>
+                <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
+                <XAxis dataKey="week" axisLine={false} tickLine={false} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} />
+                <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={28} tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} />
+                <Tooltip cursor={{ fill: "hsl(var(--muted) / 0.5)" }} contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }} />
+                <Bar dataKey="Received" fill="hsl(var(--muted-foreground) / 0.45)" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="Completed" fill="hsl(var(--primary))" radius={[3, 3, 0, 0]} />
+              </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
-
-        {/* Status Breakdown */}
-        <div className="bg-card border-2 border-border rounded-2xl p-5 shadow-soft">
-          <h3 className="text-sm font-semibold mb-4">Status Breakdown</h3>
-          {stats.ordersByStatus.length > 0 ? (
-            <div className="space-y-4">
-              <div className="h-32 mx-auto w-32">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={stats.ordersByStatus}
-                      cx="50%" cy="50%"
-                      innerRadius={30} outerRadius={52}
-                      paddingAngle={3} dataKey="value"
-                    >
-                      {stats.ordersByStatus.map((entry, i) => (
-                        <Cell key={i} fill={entry.color} />
-                      ))}
-                    </Pie>
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="space-y-2">
-                {stats.ordersByStatus.map((status, i) => (
-                  <div key={i} className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: status.color }} />
-                      <span className="text-xs text-muted-foreground">{status.name}</span>
-                    </div>
-                    <span className="text-xs font-semibold tabular-nums">{status.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground text-center py-8">No orders in period</p>
-          )}
-        </div>
-      </div>
-
-      {/* Most Popular Items & Top Clients */}
-      <div className="analytics-ranking-grid grid lg:grid-cols-2 gap-4">
-        {/* Most Popular Items */}
-        <div className="bg-card border-2 border-border rounded-2xl p-5 shadow-soft">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold flex items-center gap-2">
-              <Award className="h-4 w-4 text-primary" />
-              Most Popular Items
-            </h3>
-            <Badge variant="secondary" className="text-[10px] font-normal">
-              By order frequency
-            </Badge>
+          <div className="mt-2 flex gap-4 text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-muted-foreground/45" />Received</span>
+            <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm bg-primary" />Completed</span>
           </div>
-          <p className="text-[11px] text-muted-foreground mb-4">
-            Ranked by how many orders each item appears in, not raw quantity
-          </p>
-          {stats.topItems.length > 0 ? (
-            <div className="space-y-3">
-              {stats.topItems.map((item, i) => {
-                const maxOrders = stats.topItems[0]?.orderCount || 1;
-                const pct = (item.orderCount / maxOrders) * 100;
-                return (
-                  <div key={i} className="group">
-                    <div className="flex items-center gap-3">
-                      <div className={cn(
-                        "w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold shrink-0",
-                        i === 0 ? "bg-primary text-primary-foreground" :
-                        i === 1 ? "bg-primary/20 text-primary" :
-                        i === 2 ? "bg-primary/10 text-primary" :
-                        "bg-muted text-muted-foreground"
-                      )}>
-                        {i + 1}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="text-xs font-medium truncate">{item.name}</p>
-                          {item.code && (
-                            <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                              {item.code}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-3 mt-1">
-                          <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
-                            <div 
-                              className="h-full rounded-full bg-primary/60 transition-all"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
-                              <Hash className="h-2.5 w-2.5" />
-                              {item.orderCount} orders
-                            </span>
-                            <span className="text-[10px] text-muted-foreground">
-                              ~{item.avgQuantity}/order
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground text-center py-8">No items in period</p>
-          )}
-        </div>
+        </Panel>
 
-        {/* Top Clients */}
-        <div className="bg-card border-2 border-border rounded-2xl p-5 shadow-soft">
-          <h3 className="text-sm font-semibold mb-4 flex items-center gap-2">
-            <Users className="h-4 w-4 text-primary" />
-            Top Clients
-          </h3>
-          {stats.topClients.length > 0 ? (
-            <div className="space-y-3">
-              {stats.topClients.map((client, i) => {
-                const maxOrders = stats.topClients[0]?.orders || 1;
-                return (
-                  <div key={i} className="flex items-center gap-3">
-                    <div className={cn(
-                      "w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold shrink-0",
-                      i === 0 ? "bg-primary text-primary-foreground" :
-                      i === 1 ? "bg-primary/20 text-primary" :
-                      "bg-muted text-muted-foreground"
-                    )}>
-                      {i + 1}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{client.name}</p>
-                      <div className="flex items-center gap-3 mt-1">
-                        <div className="flex-1 h-1.5 rounded-full bg-muted overflow-hidden">
-                          <div 
-                            className="h-full rounded-full bg-primary/50 transition-all"
-                            style={{ width: `${(client.orders / maxOrders) * 100}%` }}
-                          />
-                        </div>
-                        <span className="text-xs text-muted-foreground shrink-0">
-                          {client.orders} orders
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground text-center py-8">No clients in period</p>
+        <Panel title="Where open order units are">
+          {pipelineTotal === 0 ? <Empty>No open order units.</Empty> : (
+            <ul className="space-y-3">
+              {stages.map((stage) => (
+                <li key={stage.label}>
+                  <div className="flex items-baseline justify-between gap-2 text-xs"><span>{stage.label}</span><span className="font-semibold tabular-nums">{stage.value.toLocaleString()}</span></div>
+                  <div className="mt-1 h-2 overflow-hidden rounded-full bg-muted"><div className={cn("h-full rounded-full", stage.tone)} style={{ width: `${(stage.value / pipelineTotal) * 100}%` }} /></div>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </Panel>
       </div>
 
-      <section className="analytics-operations-grid grid gap-4 2xl:grid-cols-2">
-        <OrderActivityHeatmap />
-        <SupplierScorecard />
-      </section>
+      <div className="grid gap-3 lg:grid-cols-2">
+        <Panel title="Longest-waiting open orders">
+          {overview.open.oldest.length === 0 ? <Empty>No open orders.</Empty> : (
+            <ul className="divide-y divide-border">
+              {overview.open.oldest.map((order) => (
+                <li key={order.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                  <span className="min-w-0"><span className="block truncate font-semibold">{order.orderNumber}</span><span className="block truncate text-xs text-muted-foreground">{company(order.companyId)}</span></span>
+                  <span className={cn("shrink-0 rounded px-2 py-0.5 text-xs font-semibold tabular-nums", order.daysOpen > LONG_WAIT_DAYS ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>{order.daysOpen} day{order.daysOpen === 1 ? "" : "s"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="Top clients by order value">
+          {overview.clients.length === 0 ? <Empty>No orders received in this period.</Empty> : (
+            <ul className="space-y-3">
+              {overview.clients.map((client) => (
+                <li key={client.companyId ?? "none"}>
+                  <div className="flex items-baseline justify-between gap-2 text-xs"><span className="truncate font-medium">{company(client.companyId)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{client.orders} order{client.orders === 1 ? "" : "s"} · <span className="font-semibold text-foreground">{money(client.value)}</span></span></div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary/70" style={{ width: `${(client.value / maxClientValue) * 100}%` }} /></div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-3">
+        <Panel title="Workshop">
+          {!ops ? <Empty>{operations.isError ? "Could not load workshop figures." : "Loading…"}</Empty> : (
+            <ul className="divide-y divide-border text-sm">
+              <CountRow label="Sharpening jobs open" value={ops.sharpening} late={ops.sharpeningLate} />
+              <CountRow label="Repairs open" value={ops.repairs} late={ops.repairsLate} />
+              <CountRow label="Fabrication projects open" value={ops.fabrication} late={ops.fabricationLate} />
+            </ul>
+          )}
+        </Panel>
+        <Panel title="Collections & deliveries">
+          {!ops ? <Empty>{operations.isError ? "Could not load dispatch figures." : "Loading…"}</Empty> : (
+            <ul className="divide-y divide-border text-sm">
+              <CountRow label="Supplier collections to do" value={ops.collections} />
+              <CountRow label="Client deliveries to do" value={ops.deliveries} />
+              <CountRow label="Routes in progress" value={ops.routes} />
+              <li className="py-2 text-xs text-muted-foreground">Zoho last fully checked {ops.zohoCheckedAt ? format(new Date(ops.zohoCheckedAt), "d MMM yyyy HH:mm") : "never"}</li>
+            </ul>
+          )}
+        </Panel>
+        <Panel title="Open orders per person">
+          {overview.workload.length === 0 ? <Empty>No open orders.</Empty> : (
+            <ul className="space-y-3">
+              {overview.workload.map((entry) => (
+                <li key={entry.userId ?? "none"}>
+                  <div className="flex items-baseline justify-between gap-2 text-xs"><span className="truncate font-medium">{entry.userId ? people.get(entry.userId) ?? "Team member" : "Not assigned"}</span><span className="font-semibold tabular-nums">{entry.open}</span></div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className={cn("h-full rounded-full", entry.userId ? "bg-primary/70" : "bg-warning")} style={{ width: `${(entry.open / maxWorkload) * 100}%` }} /></div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+      </div>
     </div>
   );
 }
 
-// ─── KPI Card ──────────────────────────────────────────────────────────────────
-
-function KPICard({ 
-  icon, label, value, accent, className 
-}: { 
-  icon: React.ReactNode; label: string; value: string | number; accent?: boolean; className?: string 
-}) {
+function Tile({ label, value, hint, alert }: { label: string; value: string | number; hint?: string; alert?: boolean }) {
   return (
-    <div className={cn(
-      "rounded-2xl border-2 p-4 transition-all shadow-soft hover:shadow-soft-lg hover:-translate-y-0.5",
-      accent 
-        ? "bg-primary/5 border-primary/20" 
-        : "bg-card border-border",
-      className
-    )}>
-      <div className={cn(
-        "inline-flex items-center justify-center w-8 h-8 rounded-xl mb-3",
-        accent ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
-      )}>
-        {icon}
-      </div>
-      <p className="font-display text-2xl font-bold tracking-tight">{value}</p>
-      <p className="text-[11px] text-muted-foreground mt-0.5 font-medium">{label}</p>
+    <div className={cn("rounded-xl border bg-card p-3", alert ? "border-destructive/40" : "border-border")}>
+      <p className="text-[11px] font-medium text-muted-foreground">{label}</p>
+      <p className={cn("mt-1 font-display text-2xl font-bold leading-none tabular-nums", alert && "text-destructive")}>{typeof value === "number" ? value.toLocaleString() : value}</p>
+      {hint && <p className="mt-1.5 truncate text-[11px] text-muted-foreground">{hint}</p>}
     </div>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section className="rounded-xl border border-border bg-card p-4"><h2 className="mb-3 text-sm font-semibold">{title}</h2>{children}</section>;
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>;
+}
+
+function CountRow({ label, value, late }: { label: string; value: number; late?: number }) {
+  return (
+    <li className="flex items-center justify-between gap-3 py-2">
+      <span>{label}</span>
+      <span className="flex items-center gap-2">
+        {late ? <span className="flex items-center gap-1 rounded bg-destructive/10 px-1.5 py-0.5 text-[11px] font-semibold text-destructive"><AlertTriangle className="h-3 w-3" />{late} overdue</span> : null}
+        <span className="font-display text-base font-bold tabular-nums">{value}</span>
+      </span>
+    </li>
+  );
+}
+
+// ─── AI summary ────────────────────────────────────────────────────────────────
+
+const SUMMARY_KEY = "aleph:stats-ai-summary";
+
+function AISummary({ overview, operations, periodLabel, company }: { overview: StatsOverview; operations?: OperationsCounts; periodLabel: string; company: (id: string | null) => string }) {
+  const figures = useMemo(() => !operations ? null : [
+    `Period: last ${periodLabel}.`,
+    `Open orders: ${overview.open.count} worth R${Math.round(overview.open.value)}; ${overview.open.waitingLong} open for more than ${LONG_WAIT_DAYS} days; ${overview.open.urgent} urgent.`,
+    `Open order units: ${overview.pipeline.awaitingStock} still to buy, ${overview.pipeline.onOrder} on order with suppliers, ${overview.pipeline.toInvoice} in stock to invoice, ${overview.pipeline.readyToDeliver} invoiced to deliver.`,
+    `In the period: ${overview.period.received} orders received worth R${Math.round(overview.period.receivedValue)}, ${overview.period.completed} completed, average turnaround ${overview.period.avgTurnaroundDays ?? "unknown"} days.`,
+    `Longest-waiting open orders: ${overview.open.oldest.slice(0, 5).map((order) => `${order.orderNumber} (${company(order.companyId)}, ${order.daysOpen} days)`).join("; ") || "none"}.`,
+    `Top clients by value: ${overview.clients.slice(0, 4).map((client) => `${company(client.companyId)} R${Math.round(client.value)} from ${client.orders} orders`).join("; ") || "none"}.`,
+    `Workshop: ${operations.sharpening} sharpening jobs open (${operations.sharpeningLate} overdue), ${operations.repairs} repairs open (${operations.repairsLate} overdue), ${operations.fabrication} fabrication projects open (${operations.fabricationLate} overdue).`,
+    `Dispatch: ${operations.collections} supplier collections and ${operations.deliveries} client deliveries still to do, ${operations.routes} routes in progress.`,
+  ].join("\n"), [overview, operations, periodLabel, company]);
+
+  const [text, setText] = useState("");
+  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
+
+  const generate = useCallback(async (input: string) => {
+    setBusy(true); setError(null); setText("");
+    let answer = "";
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Please sign in again to get the summary.");
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/order-insights`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY },
+        body: JSON.stringify({ question: `Write today's management overview for the Stats page. Use these current figures and prefer them over anything older. Say what is going well, what needs attention first, and what to do next.\n\n${input}` }),
+      });
+      if (!response.ok || !response.body) {
+        const failure = await response.json().catch(() => null);
+        throw new Error(failure?.error || failure?.message || `The summary service answered with error ${response.status}.`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, newline).replace(/\r$/, "");
+          buffer = buffer.slice(newline + 1);
+          if (!line.startsWith("data: ") || line.slice(6).trim() === "[DONE]") continue;
+          try {
+            const delta = JSON.parse(line.slice(6)).choices?.[0]?.delta?.content;
+            if (delta) { answer += delta; setText(answer); }
+          } catch { /* incomplete frame; the rest arrives in the next chunk */ }
+        }
+      }
+      if (!answer.trim()) throw new Error("The summary came back empty.");
+      const at = new Date().toISOString();
+      setGeneratedAt(at);
+      localStorage.setItem(SUMMARY_KEY, JSON.stringify({ day: supplierToday(), text: answer, at }));
+    } catch (failure) {
+      setText("");
+      setError(failure instanceof Error ? failure.message : "The summary could not be written.");
+    } finally { setBusy(false); }
+  }, []);
+
+  // One summary a day is written automatically; Refresh writes a new one on request.
+  useEffect(() => {
+    if (!figures || started.current) return;
+    started.current = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem(SUMMARY_KEY) || "null");
+      if (saved?.day === supplierToday() && saved.text) { setText(saved.text); setGeneratedAt(saved.at); return; }
+    } catch { /* unreadable saved summary: write a new one */ }
+    void generate(figures);
+  }, [figures, generate]);
+
+  return (
+    <section aria-label="AI summary" className="rounded-xl border border-primary/30 bg-primary/5 p-4">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="h-4 w-4 text-primary" />AI summary</h2>
+        <div className="flex items-center gap-2">
+          {generatedAt && !busy && <span className="text-[11px] text-muted-foreground">Written {format(new Date(generatedAt), "d MMM HH:mm")}</span>}
+          <Button size="sm" variant="ghost" className="h-7 gap-1.5 px-2 text-xs" disabled={busy || !figures} onClick={() => figures && void generate(figures)}>
+            <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{busy ? "Writing…" : "Refresh"}
+          </Button>
+        </div>
+      </div>
+      {error ? <p role="alert" className="text-sm text-destructive">The summary is not available right now: {error}</p>
+        : text ? <p className="max-w-4xl whitespace-pre-line text-sm leading-relaxed">{text}</p>
+        : <p className="text-sm text-muted-foreground">{busy || !figures ? "Reading today's figures…" : "No summary yet."}</p>}
+    </section>
   );
 }
