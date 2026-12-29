@@ -25,6 +25,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useGlobalUnreadCount } from "@/hooks/useGlobalUnreadCount";
 import { cn } from "@/lib/utils";
 import { triggerHapticFeedback } from "@/utils/haptics";
+import { canSeePage, resolveVisiblePage } from "@/lib/pageAccess";
 const loadHomePage = () => import("@/components/admin/OperationsHomePage");
 const OperationsHomePage = lazy(loadHomePage);
 const MyWorkPage = lazy(() => import("@/components/admin/MyWorkPage"));
@@ -104,7 +105,7 @@ const AdminDashboard = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { user, signOut } = useAuth();
-  const [activeView, setActiveView] = useState(() => {
+  const [requestedView, setRequestedView] = useState(() => {
     if (typeof window === "undefined") return "orders";
     const requestedView = new URLSearchParams(window.location.search).get("view");
     if (requestedView && RESTORABLE_WORKSPACES.has(requestedView)) return requestedView;
@@ -114,6 +115,11 @@ const AdminDashboard = () => {
   const [searchTerm] = useState("");
   const [userProfile, setUserProfile] = useState<any>(null);
   const [userRole, setUserRole] = useState<'admin' | 'user'>('user');
+  // Pages an admin has hidden from this user. null = not loaded yet.
+  const [hiddenPages, setHiddenPages] = useState<Set<string> | null>(null);
+  const [roleReady, setRoleReady] = useState(false);
+  const [accessError, setAccessError] = useState("");
+  const accessRef = useRef<{ hidden: Set<string>; isAdmin: boolean }>({ hidden: new Set(), isAdmin: false });
   const [loading, setLoading] = useState(true);
   const [commandOpen, setCommandOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -149,19 +155,19 @@ const AdminDashboard = () => {
   }, [railExpanded]);
 
   useEffect(() => {
-    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, activeView);
+    window.localStorage.setItem(WORKSPACE_STORAGE_KEY, requestedView);
     const scroller = contentScrollRef.current;
     if (!scroller) return;
 
     const animationFrame = window.requestAnimationFrame(() => {
-      scroller.scrollTop = workspaceScrollPositions.current[activeView] ?? 0;
+      scroller.scrollTop = workspaceScrollPositions.current[requestedView] ?? 0;
     });
 
     return () => {
       window.cancelAnimationFrame(animationFrame);
-      workspaceScrollPositions.current[activeView] = scroller.scrollTop;
+      workspaceScrollPositions.current[requestedView] = scroller.scrollTop;
     };
-  }, [activeView]);
+  }, [requestedView]);
 
   useEffect(() => { setHasNewChangelog(hasUnreadChangelog()); }, []);
   const { unreadOrderUpdates, pendingOrdersCount } = useGlobalUnreadCount();
@@ -169,8 +175,27 @@ const AdminDashboard = () => {
     if (user) {
       fetchUserProfile();
       fetchUserRole();
+      void fetchPageAccess();
     }
   }, [user]);
+
+  const fetchPageAccess = async () => {
+    if (!user) return;
+    const { data, error } = await (supabase as any).from("user_hidden_pages").select("page").eq("user_id", user.id);
+    if (error) { setAccessError(error.message); return; }
+    setAccessError("");
+    setHiddenPages(new Set(((data as { page: string }[]) || []).map((row) => row.page)));
+  };
+
+  // Guarded navigation: a hidden page is never opened, whichever shortcut asked for it.
+  const setActiveView = useCallback((view: string) => {
+    const { hidden, isAdmin } = accessRef.current;
+    if (!canSeePage(view, hidden, isAdmin)) {
+      toast({ title: "Page not available", description: "An admin has hidden this page for your account." });
+      return;
+    }
+    setRequestedView(view);
+  }, [toast]);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -211,6 +236,8 @@ const AdminDashboard = () => {
       }
     } catch (error) {
       console.error('Unexpected error fetching user role:', error);
+    } finally {
+      setRoleReady(true);
     }
   };
 
@@ -282,6 +309,8 @@ const AdminDashboard = () => {
 
   const isAdmin = userRole === 'admin';
   const canEditCommission = isAdmin || !!userProfile?.can_edit_commission;
+  const hiddenSet = hiddenPages ?? new Set<string>();
+  accessRef.current = { hidden: hiddenSet, isAdmin };
 
   const allNavItems = [
     { id: "home", label: "Today", icon: Home, badge: 0 },
@@ -304,7 +333,8 @@ const AdminDashboard = () => {
     { id: "stats", label: "Stats", icon: BarChart3, badge: 0 },
     ...(canEditCommission ? [{ id: "commission", label: "Commission", icon: Percent, badge: 0 }] : []),
     ...(isAdmin ? [{ id: "users", label: "Users", icon: Users, badge: 0 }] : []),
-  ];
+  ].filter((item) => canSeePage(item.id, hiddenSet, isAdmin));
+  const activeView = resolveVisiblePage(requestedView, allNavItems.map((item) => item.id), hiddenSet, isAdmin) ?? "";
   const primaryIds = new Set(["home", "my-work", "orders", "fulfillment", "sharpening", "repairs", "fabrication", "service-desk", "order-lab", "buying-sheet", "control-tower", "history"]);
   const navItems = allNavItems.filter((item) => primaryIds.has(item.id));
   const filteredNavItems = railQuery.trim()
@@ -314,7 +344,16 @@ const AdminDashboard = () => {
   const mobilePrimaryNav = allNavItems.filter((item) => mobilePrimaryIds.has(item.id));
   const mobileMoreNav = allNavItems.filter((item) => !mobilePrimaryIds.has(item.id));
 
-  if (loading) {
+  if (accessError) {
+    return (
+      <div className="min-h-screen w-full flex flex-col items-center justify-center gap-3 bg-background p-6 text-center">
+        <p role="alert" className="text-sm text-destructive">Could not check which pages your account can open: {accessError}</p>
+        <Button onClick={() => void fetchPageAccess()}>Try again</Button>
+      </div>
+    );
+  }
+
+  if (loading || !roleReady || hiddenPages === null) {
     return (
       <div className="min-h-screen w-full flex items-center justify-center bg-background">
         <AlephLoadingMark label="Opening Aleph" />
@@ -544,7 +583,8 @@ const AdminDashboard = () => {
           >
             <Suspense fallback={<PageSkeleton variant="table" />}>
             <PageTransition viewKey={activeView}>
-              {activeView === "home" && <OperationsHomePage onNavigate={(view) => setActiveView(view)} />}
+              {!activeView && <p className="py-16 text-center text-sm text-muted-foreground">No pages are available for your account. Ask an admin to give you access.</p>}
+              {activeView === "home" && <OperationsHomePage onNavigate={(view) => setActiveView(view)} userName={userProfile?.full_name} />}
               {activeView === "my-work" && <MyWorkPage onNavigate={(view) => setActiveView(view)} />}
               {activeView === "orders" && <OrdersPage isAdmin={true} searchTerm={searchTerm} />}
               {activeView === "fulfillment" && <FulfillmentPage />}
@@ -625,13 +665,13 @@ const AdminDashboard = () => {
             <SheetTitle>More tools</SheetTitle>
           </SheetHeader>
           <div className="mt-4 grid grid-cols-3 gap-2">
-            <button
+{canSeePage("home", hiddenSet, isAdmin) &&             <button
               onClick={() => { setActiveView("home"); setMobileMoreOpen(false); }}
               className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border border-border/60 bg-muted/25 p-3 text-center font-bold text-foreground active:scale-[0.98]"
             >
               <Home className="h-5 w-5 text-primary" />
               <span className="text-xs">Home</span>
-            </button>
+            </button>}
             {mobileMoreNav.map((item) => (
               <button
                 key={item.id}
@@ -669,6 +709,7 @@ const AdminDashboard = () => {
         onNavigate={(view) => setActiveView(view)}
         onAction={handleCommandAction}
         isAdmin={isAdmin}
+        hiddenPages={hiddenSet}
       />
 
       {/* Floating AI Chat */}

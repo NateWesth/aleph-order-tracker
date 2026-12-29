@@ -1,4 +1,5 @@
 import { CommissionRepAccessButton } from "./commission/CommissionRepAccessButton";
+import { PageAccessButton } from "./PageAccessButton";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -322,6 +323,7 @@ export default function UsersManagementPage() {
                     <Percent className="mr-1 h-4 w-4" /> {user.can_edit_commission ? 'Remove Commission' : 'Allow Commission'}
                   </Button>
                   {user.can_edit_commission && user.role !== 'admin' && <CommissionRepAccessButton userId={user.id} />}
+                  {user.role !== 'admin' && <PageAccessButton userId={user.id} userName={user.full_name} />}
                   <Button size="sm" variant="ghost" onClick={() => approveUser(user.id, false)} className="text-destructive hover:bg-destructive/10 hover:text-destructive sm:col-span-2">
                     Revoke access
                   </Button>

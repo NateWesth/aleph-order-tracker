@@ -9,6 +9,8 @@ interface CommandPaletteProps {
   onNavigate: (view: string, payload?: any) => void;
   onAction: (action: string) => void;
   isAdmin: boolean;
+  /** Pages this user may not open; they are left out of the list. */
+  hiddenPages?: Set<string>;
 }
 
 const NAVIGATION_ITEMS = [
@@ -50,7 +52,7 @@ interface SearchResult {
   hint?: string;
 }
 
-export default function CommandPalette({ open, onOpenChange, onNavigate, onAction, isAdmin }: CommandPaletteProps) {
+export default function CommandPalette({ open, onOpenChange, onNavigate, onAction, isAdmin, hiddenPages }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -279,7 +281,7 @@ export default function CommandPalette({ open, onOpenChange, onNavigate, onActio
         {results.length > 0 && <CommandSeparator />}
 
         <CommandGroup heading="Navigation">
-          {NAVIGATION_ITEMS.map((item) => (
+          {NAVIGATION_ITEMS.filter((item) => isAdmin || !hiddenPages?.has(item.id)).map((item) => (
             <CommandItem
               key={item.id}
               value={`${item.label} ${item.keywords}`}

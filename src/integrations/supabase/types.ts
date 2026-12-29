@@ -4119,6 +4119,36 @@ export type Database = {
           },
         ]
       }
+      user_hidden_pages: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          page: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          page: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          page?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_hidden_pages_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_roles: {
         Row: {
           created_at: string | null
