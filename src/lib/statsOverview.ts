@@ -87,12 +87,31 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
     workload.set(key, entry);
   }
 
+  const aging = [
+    { label: "0–7 days", min: 0, max: 7, count: 0, value: 0 },
+    { label: "8–14 days", min: 8, max: 14, count: 0, value: 0 },
+    { label: "15–30 days", min: 15, max: 30, count: 0, value: 0 },
+    { label: "Over 30 days", min: 31, max: Infinity, count: 0, value: 0 },
+    { label: "Date unknown", min: -1, max: -1, count: 0, value: 0 },
+  ];
+  for (const order of open) {
+    const age = Number.isFinite(time(order.created_at)) ? daysOpen(order) : -1;
+    const band = aging.find((entry) => age >= entry.min && age <= entry.max)!;
+    band.count += 1;
+    band.value += Number(order.total_amount) || 0;
+  }
+  const unassigned = open.filter((order) => !order.assigned_to);
+
   return {
+    aging: aging.filter((entry) => entry.min !== -1 || entry.count > 0),
     open: {
       count: open.length,
       waitingLong: open.filter((order) => daysOpen(order) > LONG_WAIT_DAYS).length,
       urgent: open.filter((order) => ["urgent", "critical", "high"].includes((order.urgency ?? "").toLowerCase())).length,
       value: open.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      unassigned: unassigned.length,
+      unassignedValue: unassigned.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      waitingValue: open.filter((order) => daysOpen(order) > LONG_WAIT_DAYS).reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
       oldest: Array.from(open)
         .sort((a, b) => daysOpen(b) - daysOpen(a) || a.order_number.localeCompare(b.order_number))
         .slice(0, 8)
@@ -103,6 +122,7 @@ export function buildStatsOverview(orders: StatsOrder[], items: StatsItem[], ran
       received: received.length,
       completed: completed.length,
       receivedValue: received.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
+      completedValue: completed.reduce((sum, order) => sum + (Number(order.total_amount) || 0), 0),
       avgTurnaroundDays: turnarounds.length ? Math.round((turnarounds.reduce((a, b) => a + b, 0) / turnarounds.length) * 10) / 10 : null,
     },
     weekly,

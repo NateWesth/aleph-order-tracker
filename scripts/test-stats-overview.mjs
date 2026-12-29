@@ -55,3 +55,26 @@ test('period figures use the chosen dates and real completion times', () => {
   assert.deepEqual(stats.clients.map(c => [c.companyId, c.orders, c.value]), [['c2', 2, 2300], ['c1', 3, 1500]]);
   assert.equal(stats.weekly.reduce((sum, week) => sum + week.completed, 0), 2);
 });
+
+test('management values count only the relevant open or completed orders', () => {
+  assert.equal(stats.open.unassigned, 0);
+  assert.equal(stats.open.unassignedValue, 0);
+  assert.equal(stats.open.waitingValue, 500);
+  assert.equal(stats.period.completedValue, 2300);
+  const result = buildStatsOverview([order('UNASSIGNED', { total_amount: 750 })], [], range, now);
+  assert.equal(result.open.unassigned, 1);
+  assert.equal(result.open.unassignedValue, 750);
+});
+
+test('age bands have exact boundaries and preserve unknown dates separately', () => {
+  const ages = [0, 7, 8, 14, 15, 30, 31];
+  const rows = ages.map(age => order('AGE-'+age, { created_at: new Date(now.getTime() - age * 86400000).toISOString(), total_amount: 100 }));
+  rows.push(order('UNKNOWN', { created_at: null, total_amount: 50 }));
+  rows.push(order('CLOSED', { status: 'completed', total_amount: 900 }));
+  const result = buildStatsOverview(rows, [], range, now);
+  assert.deepEqual(Array.from(result.aging, b => [b.label, b.count, b.value]), [
+    ['0–7 days', 2, 200], ['8–14 days', 2, 200], ['15–30 days', 2, 200], ['Over 30 days', 1, 100], ['Date unknown', 1, 50],
+  ]);
+  assert.equal(result.aging.reduce((sum, b) => sum + b.count, 0), result.open.count);
+  assert.equal(result.aging.reduce((sum, b) => sum + b.value, 0), result.open.value);
+});

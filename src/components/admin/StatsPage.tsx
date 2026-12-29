@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AlertTriangle, RefreshCw, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronDown, RefreshCw, Sparkles } from "lucide-react";
 import { format, subDays } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -147,6 +147,29 @@ export default function StatsPage() {
           <Tile label="Backlog change" value={`${overview.period.received - overview.period.completed > 0 ? "+" : ""}${overview.period.received - overview.period.completed}`} alert={overview.period.received - overview.period.completed > 0} hint="received minus completed" />
         </div>
       </section>
+
+      <section aria-label="Management priorities">
+        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Management priorities</h2>
+        <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+          <Tile label="Orders without an owner" value={overview.open.unassigned} alert={overview.open.unassigned > 0} hint={`${money(overview.open.unassignedValue)} in open order value`} />
+          <Tile label="Value waiting over 7 days" value={money(overview.open.waitingValue)} alert={overview.open.waitingValue > 0} hint="saved value of long-waiting orders" />
+          <Tile label="Completed order value" value={money(overview.period.completedValue)} hint="completed in the selected period · not profit" />
+          <Tile label="Overdue workshop work" value={ops ? ops.sharpeningLate + ops.repairsLate + ops.fabricationLate : "–"} alert={!!ops && ops.sharpeningLate + ops.repairsLate + ops.fabricationLate > 0} hint={ops ? "past their saved due date" : operations.isError ? "could not load" : "loading…"} />
+        </div>
+      </section>
+
+      <Panel title="Open order age & value">
+        <p className="-mt-1 mb-3 text-xs text-muted-foreground">Age since the order was created, not a promised delivery date. Values use saved order totals, not revenue or profit.</p>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          {overview.aging.map((band) => (
+            <div key={band.label} className={cn("rounded-lg border p-3", band.min >= 15 && band.count > 0 ? "border-destructive/30 bg-destructive/5" : "border-border bg-muted/20")}>
+              <p className="text-xs text-muted-foreground">{band.label}</p>
+              <p className="mt-1 text-lg font-bold tabular-nums">{band.count.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">orders</span></p>
+              <p className="text-xs font-medium tabular-nums">{money(band.value)}</p>
+            </div>
+          ))}
+        </div>
+      </Panel>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Panel title="Orders received and completed each week">
@@ -297,6 +320,7 @@ function AISummary({ overview, operations, periodLabel, company }: { overview: S
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const started = useRef(false);
 
   const generate = useCallback(async (input: string) => {
@@ -355,19 +379,20 @@ function AISummary({ overview, operations, periodLabel, company }: { overview: S
   }, [figures, generate]);
 
   return (
-    <section aria-label="AI summary" className="rounded-xl border border-primary/30 bg-primary/5 p-4">
-      <div className="mb-2 flex items-center justify-between gap-3">
+    <section aria-label="AI summary" className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="h-4 w-4 text-primary" />AI summary</h2>
         <div className="flex items-center gap-2">
-          {generatedAt && !busy && <span className="text-[11px] text-muted-foreground">Written {format(new Date(generatedAt), "d MMM HH:mm")}</span>}
+          {generatedAt && !busy && <span className="text-[10px] text-muted-foreground">Written {format(new Date(generatedAt), "d MMM HH:mm")}</span>}
+          {text && <Button size="sm" variant="ghost" className="h-7 gap-1 px-2 text-xs" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "Show less" : "Read full report"}<ChevronDown className={cn("h-3 w-3 transition-transform", expanded && "rotate-180")} /></Button>}
           <Button size="sm" variant="ghost" className="h-7 gap-1.5 px-2 text-xs" disabled={busy || !figures} onClick={() => figures && void generate(figures)}>
             <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{busy ? "Writing…" : "Refresh"}
           </Button>
         </div>
       </div>
-      {error ? <p role="alert" className="text-sm text-destructive">The summary is not available right now: {error}</p>
-        : text ? <p className="max-w-4xl whitespace-pre-line text-sm leading-relaxed">{text}</p>
-        : <p className="text-sm text-muted-foreground">{busy || !figures ? "Reading today's figures…" : "No summary yet."}</p>}
+      {error ? <p role="alert" className="mt-1 text-xs text-destructive">The summary is not available right now: {error}</p>
+        : text ? <p className={cn("mt-1 whitespace-pre-line text-xs leading-relaxed", !expanded && "line-clamp-2")}>{text}</p>
+        : <p className="mt-1 text-xs text-muted-foreground">{busy || !figures ? "Reading today's figures…" : "No summary yet."}</p>}
     </section>
   );
 }
