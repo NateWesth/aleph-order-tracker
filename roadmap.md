@@ -127,5 +127,5 @@
 
 - [x] Items, Customers/Clients and Suppliers: compact headings and rectangular directory rows; desktop/phone sample layouts and item/supplier edit dialogs checked
 
-- [ ] Admins choose which pages each user can see (hidden-page list per user, menu + navigation respect it)
-- [ ] Today page: new layout with more useful content
+- [x] Admins choose which pages each user can see (hidden-page list per user, menu + navigation respect it); picker checked with sample data, signed-in menu unverified
+- [x] Today page: priorities, due-soon list, workshop load; desktop/phone sample checks passed
